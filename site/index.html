@@ -168,6 +168,59 @@
 				font-size: 1.2em;
 			}
 
+			.games {
+				display: grid;
+				grid-template-columns: repeat(3, minmax(0, 1fr));
+				gap: 20px;
+			}
+
+			.games a {
+				display: flex;
+				flex-direction: column;
+				overflow: hidden;
+				border: 1px solid var(--border);
+				border-radius: 12px;
+				background: var(--bg-card);
+				color: var(--text-main);
+				text-decoration: none;
+			}
+
+			.games a:hover,
+			.games a:focus-visible {
+				border-color: var(--accent-cyan);
+				box-shadow: var(--shadow-glow);
+			}
+
+			.games img {
+				width: 100%;
+				height: auto;
+			}
+
+			.games h3 {
+				margin: 22px 22px 0;
+				font-family: "Orbitron", sans-serif;
+			}
+
+			.games p {
+				margin: 12px 22px 20px;
+				line-height: 1.55;
+				color: var(--text-muted);
+			}
+
+			.games span {
+				margin: auto 22px 22px;
+				color: var(--accent-cyan);
+				font-weight: 700;
+			}
+
+			@media (max-width: 760px) {
+				.games {
+					grid-template-columns: 1fr;
+					max-width: 480px;
+					margin: auto;
+				}
+			}
+
 			.demo {
 				text-align: center;
 				background: linear-gradient(180deg, var(--bg-deep) 0%, var(--bg-surface) 100%);
@@ -422,6 +475,30 @@
 					>EXPLORE FULL SUITE <i class="fas fa-arrow-right"></i
 				></a>
 			</p>
+		</section>
+
+		<section id="games" aria-labelledby="games-title">
+			<h2 id="games-title">Games Made With Gearbox2D</h2>
+			<div class="games">
+				<a href="https://saucers.space/">
+					<img src="./games/saucers.webp" width="640" height="480" loading="lazy" alt="" />
+					<h3>Saucers.space</h3>
+					<p>Pilot a flying saucer and take on other players in a multiplayer space arena.</p>
+					<span>Play game ↗</span>
+				</a>
+				<a href="https://fruit-merge.jsideris.com/">
+					<img src="./games/fruit.webp" width="640" height="480" loading="lazy" alt="" />
+					<h3>Fruit Merge</h3>
+					<p>Drop matching fruit together, set off chain reactions and grow a watermelon before the basket overflows.</p>
+					<span>Play game ↗</span>
+				</a>
+				<a href="https://tower-defense.jsideris.com/">
+					<img src="./games/crownwatch.webp" width="640" height="480" loading="lazy" alt="" />
+					<h3>Crownwatch</h3>
+					<p>Defend ten realms with towers and walls. Watch enemies change course as you reshape their paths.</p>
+					<span>Play game ↗</span>
+				</a>
+			</div>
 		</section>
 
 		<script type="module">
