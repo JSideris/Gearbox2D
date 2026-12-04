@@ -1,4 +1,4 @@
-# scene=cradle krb=on dt=0.0166667 seconds=600 sample_every=60 e0=13.2716 velocity_iterations=8 position_iterations=3
+# scene=cradle krb=on dt=0.0166667 seconds=600 sample_every=60 e0=13.2716 balls=5 release_x=3 velocity_iterations=8 position_iterations=3
 t_s,ke,pe,e_total,e_over_e0,peak_height
 0,0,13.2716,13.2716,1,1.35425
 1,13.0866,-0.0914974,12.9951,0.979165,0

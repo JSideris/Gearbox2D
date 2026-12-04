@@ -1,102 +1,49 @@
-# Dataset A — KRB compile-time ablation
+# KRB measurements for the Gearbox2D 1.0.0 candidate
 
-Headless traces from `../log-energy.cpp`. Same scenes, same \(dt = 1/60\), \(e = 1\), no damping, sleep off. Stock `World()` defaults: `velocity_iterations=8`, `position_iterations=3`; `constants.h`: `BAUMGARTE_FACTOR=0.2`, `MAX_POSITION_CORRECTION=0.2`, `PENETRATION_SLOP=0.016`, `RESTITUTION_THRESHOLD=0.01` (Listing 1 \(\Gamma\) uses that \(n,\beta\)). `krb` is the default binary; `nokrb` is `-DGEARBOX_DISABLE_KRB`.
+The December 4, 2026 rerun uses engine and website sources at [0837a08](https://github.com/JSideris/Gearbox2D/tree/0837a08738ad6fa11941e34bf8633ceeb60915af). The public snapshot omits private studies and a source comment. Package metadata and study files changed for this candidate. No experimental PGS changes enter these measurements. The revision identifies the engine independently of any release tag.
 
-```bash
-make log-energy
-./logEnergy --out studies/kinematic_restitution_balancing/data --seconds 600
-make log-energy GEARBOX_DISABLE_KRB=1
-./logEnergy-nokrb --out studies/kinematic_restitution_balancing/data --seconds 600
-python3 plot-energy-ablation.py
-```
+## Reading the traces
 
-Columns: `t_s,ke,pe,e_total,e_over_e0,peak_height`. A `# escaped_at_step=` trailer means the body left the enclosure and the series stops.
+* A contains 600 s matched native runs at 60 Hz, sampled once per second. The disabled enclosure escapes at step 161. Its final comment is an event, with no measured energy at that instant.
+* B contains fresh native rows and browser adapter outputs for the floor and cradle. The website meter uses translational kinetic energy. The native A/C meter includes rotation. Potential zeros depend on the scene. Compare like references. Engine defaults, joint implementations and platforms differ.
+* C contains enabled runs from release through 28,800 s at ten-second intervals. Plot windows start at zero and exclude the right endpoint. The raw last sample is outside the final complete window.
+* D lives in timing. Both optimized native binaries ran all four scenes, enabled first, three repeats per scene. Each row reports mean and p95 milliseconds for 1,000 steps following 100 warmup steps. Average the three means for the paper. Trajectories and active contacts can diverge. These are descriptive wall times.
+* Controls include every completed floor step, a one-bob cradle, deliberate initial penetration, and a passive loaded stack. The latter two report joules directly. The floor column named peak_height is instantaneous height relative to release. Take its maximum for the sampled apex.
+* The repository also retains earlier exploratory current-cradle, finite-step-audit and settling material. Those directories are historical and separate from the paper rerun.
 
-# Dataset B — stock engines vs Gearbox+KRB
+## Reproduction
 
-Floor bounce and Newton's cradle. Gearbox2D rows are a native offline recapture (`logEnergy --format b`) on the same translational \(E/E_0\) meter as `site/benchmarks.html`. Box2D-WASM, p2.js, and Matter.js remain unmodified whole-engine WASM traces from the last All-Engines export. This is whole-engine context, not an in-engine KRB ablation. The high-pressure enclosure was collected but omitted from the engines figure: Matter/p2 stop bouncing, Box2D enters a two-value limit cycle, so it is not a conservation comparison.
+Use the repository's native build prerequisites, npm dependencies, Google Chrome and Python with Matplotlib. The capture used Linux x86-64, Intel Core i9-9900KF, GCC 13.3, Chrome 157 and Matplotlib 3.11.2. Native energy builds use the Makefile test flags without optimization. Timing uses the Makefile BENCH_FLAGS including -O3, -march=native and -mfma. Floating point, scheduling and browser versions can affect results.
 
-```bash
-python3 plot-energy-engines.py
-```
-
-Files in this folder:
-
-```
-dataset-b-floor-bounce-600s.csv
-dataset-b-newtons-cradle-600s.csv
-```
-
-Columns: `engine,t_s,e_over_e0`. Chart \(x\) is simulation time (`step * 1/60`), sampled at 1 Hz.
-
-# Dataset C — long-horizon Gearbox+KRB (8 h)
-
-Headless KRB-on continuation of the cradle (the coupled case) and a contact-only enclosure check. Separate folder so Dataset A is not overwritten.
+From the repository root run the following in Bash. When reproducing from the zip, first copy its capture files into studies/kinematic_restitution_balancing/ in a clean checkout of the revision above. Install repository dependencies with npm ci. The commands write to a fresh temporary directory.
 
 ```bash
-make log-energy
-./logEnergy --out studies/kinematic_restitution_balancing/data/dataset-c \
-	--scene cradle,bounce-circle --seconds 28800 --sample-every 600
+set -eu
+s=studies/kinematic_restitution_balancing
+d=$(mktemp -d)
+mkdir -p "$d"/{controls,dataset-c,timing}
+for mode in krb nokrb; do
+  suffix=; disable=0
+  if [ "$mode" = nokrb ]; then suffix=-nokrb; disable=1; fi
+  make -B log-energy log-timing GEARBOX_DISABLE_KRB=$disable
+  ./logEnergy$suffix --out "$d" --seconds 600
+  ./logEnergy$suffix --out "$d/controls" --scene floor-bounce --seconds 600 --sample-every 1
+  ./logEnergy$suffix --out "$d/controls" --scene cradle --balls 1 --seconds 600
+  for name in resting-lift loaded-control; do
+    make -B log-energy GEARBOX_DISABLE_KRB=$disable LOG_ENERGY_SRC="$s/log-$name.cpp" LOG_ENERGY_BIN="$d/$name"
+    "$d/$name" >"$d/controls/$name-$mode.csv"
+  done
+done
+./logEnergy --out "$d" --format b --scene floor-bounce,cradle --seconds 600
+npm install --prefix "$d/peers" matter-js@0.19.0 p2@0.7.1 box2d-wasm@7.0.0
+node "$s/capture-peers.mjs" "$d/peers" "$d"
+for scene in cradle bounce-circle; do
+  ./logEnergy --out "$d/dataset-c" --scene "$scene" --seconds 28800 --sample-every 600
+done
+for bin in logTiming logTiming-nokrb; do
+  ./$bin --out "$d/timing" --scene paper+dense --repeats 3
+done
+python3 "$s/check-results.py" "$d"
 ```
 
-Columns match Dataset A. Sampled every \(10\,\mathrm{s}\) of simulation time. KRB on only. Same `World()`/`constants.h` deploy knobs as Dataset A (see above).
-
-Results (2026-08-23, `./logEnergy` at stock `World()` 8/3, ~14 min wall for the cradle, ~8 min for the circle):
-
-- **Cradle:** the step from \(\sim 0.96\) to \(\sim 1.05\) at \(t \approx 240\)–\(360\,\mathrm{s}\) is the only step in \(8\,\mathrm{h}\). After \(t=360\,\mathrm{s}\), raw \(E/E_0 \in [1.031, 1.074]\) (mean \(1.052\)); last-hour mean \(1.052\). End \(E/E_0 = 1.063\).
-- **Bounce circle:** stayed in the box. Instantaneous samples alias \(0.66\)–\(1.33\). Full \(600\,\mathrm{s}\) windows go \(1.006 \to 0.976\) (about \(3.1\%\) loss over \(8\,\mathrm{h}\)).
-
-# Recapture Dataset B
-
-Gearbox2D rows are recaptured offline (same scenes and translational \(E/E_0\) meter as `site/benchmarks.html`). Box2D / p2 / Matter rows stay from the last All-Engines export.
-
-```bash
-make log-energy
-./logEnergy --out studies/kinematic_restitution_balancing/data \
-	--scene floor-bounce,cradle --seconds 600 --format b
-python3 studies/kinematic_restitution_balancing/merge-dataset-b-gearbox.py
-python3 studies/kinematic_restitution_balancing/plot-energy-engines.py
-```
-
-To recapture the other engines, serve the site (`npm start`), open Benchmarks → All Engines, capture `600 s` with Fast-forward, Export, and replace the files above (then re-run the merge so Gearbox rows stay current).
-
-# Dataset D — KRB cost / wall-time ablation (native)
-
-Compile-time KRB on vs `-DGEARBOX_DISABLE_KRB` on the **same native `g++` binary** (`make log-timing` uses `BENCH_FLAGS`: `-O3 -march=native -mfma -pthread -DGEARBOX_MT`). This is **not** a Gearbox-vs-Box2D comparison (Dataset B is whole-engine energy, not CPU ablation). Product ships WASM; these numbers are a native ablation a reviewer can recapture.
-
-```bash
-make log-timing
-./logTiming --out studies/kinematic_restitution_balancing/data/timing --scene paper+dense --repeats 3
-make log-timing GEARBOX_DISABLE_KRB=1
-./logTiming-nokrb --out studies/kinematic_restitution_balancing/data/timing --scene paper+dense --repeats 3
-```
-
-Outputs:
-
-```
-data/timing/timing-summary-krb.csv
-data/timing/timing-summary-nokrb.csv
-```
-
-Columns: `scene,krb,repeat,mean_ms,p95_ms,notes`. `#` header records `dt`, warmup/timed step counts, and build note.
-
-Scenes:
-
-- `floor-bounce`, `bounce-circle`, `cradle` — same geometry as Dataset A (`log-energy.cpp`), `dt = 1/60`, `e = 1`, sleep off.
-- `large-stack` — denser contact island (`not-dataset-a`); optional when paper scenes are inside timer jitter.
-
-Protocol: 100 warmup `world.step()` calls, then 1000 timed steps; mean and p95 per repeat (default 3 repeats).
-
-**Capture (2026-08-23, i9-9900KF, g++ 13.3.0, `BENCH_FLAGS`, 8/3):** the paper table typesets cradle + stack only. Floor bounce and the high-pressure enclosure remain in the CSVs and must not be quoted as overhead (enclosure KRB-off escapes; floor first-repeat is cold). Do not report a percent speedup from those Dataset A rows.
-
-## Analytic KRB extra work (checkable vs listings)
-
-Per dynamic body at integrate (`world-simd.cpp`): store `forceVelocity = a_ext * dt` (2 floats).
-
-Per contact `preSolve` when KRB is on (`contact-constraint.cpp`): `forceVn` dot, `relativeVn`, optional `d_eff` + `pow` for \(\Gamma\), `workTerm`, one `sqrt`, bias update — **no extra PGS / velocity / position iterations**.
-
-Per distance-joint `preSolve` (`distance-joint.cpp`): `forceVn`, `workTerm`, one `sqrt`, `-forceVn` folded into `bias` — **no extra iterations**.
-
-Whole-step timing may include hinge Component A (engine-only); the paper recipe lists contacts and distance joints only.
-
-**Zero extra solver passes.** KRB is a few scalars per constraint at `preSolve`, not a second position pass or coupled-island PE tax.
+Run check-results.py against the archived data directory to check the published traces. Run the three plot-energy scripts beside the repository data directory to regenerate PDF and PNG figures. The zip has equivalent scripts under plots, adapted to the archive layout.

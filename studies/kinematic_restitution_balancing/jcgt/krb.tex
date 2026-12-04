@@ -1,23 +1,23 @@
 \documentclass{jcgt}
 
 \setciteauthor{Joshua Sideris}
-\setcitetitle{Kinematic Restitution Balancing: A Per-Constraint Energy Audit for Velocity-Level Impulse Solvers}
+\setcitetitle{Kinematic Restitution Balancing: Local Work Estimates for Velocity-Level Impulse Solvers}
 
 % \submitted{} % Set on actual submission day
 
 \begin{document}
 
 \hypersetup{
-	pdftitle={Kinematic Restitution Balancing: A Per-Constraint Energy Audit for Velocity-Level Impulse Solvers},
+	pdftitle={Kinematic Restitution Balancing: Local Work Estimates for Velocity-Level Impulse Solvers},
 	pdfauthor={Joshua Sideris}
 }
 
-\title{Kinematic Restitution Balancing (KRB)\\\large A Per-Constraint Energy Audit for Velocity-Level Impulse Solvers}
+\title{Kinematic Restitution Balancing (KRB)\\\large Local Work Estimates for Velocity-Level Impulse Solvers}
 
 \teaser{
   \centering
   \includegraphics[width=0.9\linewidth]{../figures/fig-energy-ablation.pdf}
-  \caption{Mechanical energy ratio $E/E_0$ over $600\,\mathrm{s}$. (a)~Elastic floor contact. (b)~High-rate enclosure; KRB on is a $60\,\mathrm{s}$ windowed mean, KRB off raw $1\,\mathrm{Hz}$ samples to tunneling ($t = 2.7\,\mathrm{s}$). (c)~Newton's cradle. Gearbox2D uses the same suspended-chain impact rule in both runs. The far-end launch can use a donor peak recorded after the force kick and joint warm start, before the step is complete.}
+  \caption{Mechanical energy ratio $E/E_0$ over $600\,\mathrm{s}$. (a)~Elastic floor contact. (b)~High-rate enclosure; KRB on is a $60\,\mathrm{s}$ windowed mean, KRB off raw $1\,\mathrm{Hz}$ samples until escape ($t = 2.7\,\mathrm{s}$). (c)~Newton's cradle. Gearbox2D uses the same suspended-chain impact rule in both runs. The far-end launch can use a donor peak recorded after the force kick and joint warm start, before the step is complete.}
   \label{fig:ablation}
 }
 
@@ -27,95 +27,46 @@
 
 \begin{abstract}
 \small
-Velocity-level sequential-impulse solvers gain energy from two analytic leaks: restitution and joint bias see the post-force velocity, and Baumgarte displacement does potential-energy work without a matching kinetic-energy tax. Kinematic Restitution Balancing (KRB) is a per-constraint \texttt{preSolve} audit of those leaks: Component~A subtracts the force increment from the impact velocity, and Component~B adjusts launch or bias speed for the expected correction $\Delta h$. A compile-time on/off ablation in Gearbox2D keeps a single elastic floor bounce at $E/E_0 \approx 1$ over $600\,\mathrm{s}$ (KRB off finishes at $6.53$). With KRB enabled, the ball in the high-rate enclosure also stays inside for the full run. The method adds no solver passes.
+Kinematic Restitution Balancing (KRB) adjusts restitution and distance-joint bias during sequential-impulse constraint setup. It subtracts a known force increment and predicts the gravitational work of stabilization. In a 600 s elastic floor test, enabling KRB changes the final mechanical energy ratio from 6.53393 to 1.00990 without adding a solver pass. Individual steps still exceed release energy. We derive the isolated contact model, test coupled constraints, and give two counterexamples that delimit the method.
 \end{abstract}
-
 \section{Introduction}
-\label{sec:introduction}
+A ball can return to a higher apex even when restitution is exactly one. Two details of the discrete update matter. A solver that samples closing speed after gravity acts may reflect a whole step of acceleration even when contact occurs earlier. A later geometric repair can also raise the ball while leaving its velocity unchanged. The first effect depends on impact timing. The second depends on actual displacement. Neither has a fixed sign in general.
 
-Velocity-level sequential-impulse (SI) solvers \cite{Catto2005} are the standard real-time rigid-body approach: constraints are solved after explicit force integration with a fixed iteration count. KRB is a drop-in \emph{preSolve} energy audit for that pipeline. It does not add solver passes, replace PGS, or switch to position-based dynamics.
-
-Bender, Erleben, and Trinkle survey interactive rigid-body practice \cite{Bender2014}. Baumgarte stabilization \cite{Baumgarte1972} and split impulse / NGS position passes \cite{Catto2014,Catto2024} hide bounce-from-correction but do not tax PE work of the remaining $\Delta h$; TGS, soft constraints, and XPBD \cite{Catto2011,PhysX2024,Macklin2016,Muller2007} damp or sidestep velocity-level bias at different cost. Variational integrators \cite{Hairer2006} bound unconstrained drift; KRB is not one of those. Among the SI variants cited here, none apply an analytic PE/KE balance to expected $\Delta h$ for both contacts and distance joints inside a single-pass impulse solver.
-
-Two analytic sources inject artificial mechanical energy during constraint resolution.
-
-\paragraph{Force-integration drift.}
-With symplectic Euler integration, velocity is updated before the constraint solve:
-\begin{equation}
-v_{\mathrm{solver}} = v_t + a_{\mathrm{ext}} \cdot \Delta t.
-\label{eq:force_drift}
-\end{equation}
-Restitution and joint bias see $v_{\mathrm{solver}}$ instead of the true relative velocity $v_{\mathrm{impact}}$. For a perfect bounce ($e=1$), the launch velocity gains $a_{\mathrm{ext}} \cdot \Delta t$ extra speed per frame. For a joint at rest, the solver sees gravity-induced velocity and fights it every frame at the velocity level.
-
-\paragraph{Potential-energy shift from position correction.}
-Baumgarte stabilization \cite{Baumgarte1972} feeds constraint error back as a velocity bias $v_{\mathrm{bias}} = \beta C / \Delta t$, displacing bodies by $\Delta h$ to resolve penetration or joint drift. That displacement increases potential energy ($mgh$) without reducing kinetic energy. The added PE converts to KE on later frames, causing runaway energy growth.
-
-KRB applies that PE/KE balance to expected $\Delta h$ at constraint setup for contacts and distance joints. The audit is per-constraint; coupled graphs can still offset (Section~\ref{sec:limitations}).
-
+Sequential impulses \cite{Catto2005,Bender2014} allow a local change to the velocity target before iteration. Error feedback \cite{Baumgarte1972}, separate position correction \cite{Catto2014,Catto2024}, compliant constraints and temporal stepping \cite{Catto2011,PhysX2024}, and position-based methods \cite{Muller2007,Macklin2016} address related stabilization problems. KRB retains the existing velocity and position passes. Its contribution is a particular pair of inexpensive target estimates. Geometric integration \cite{Hairer2006} addresses a broader question of long-term structure preservation. We establish no such invariant here.
 \section{Method}
-\label{sec:method}
+\subsection{Component A. Estimate closing speed}
+Let $\mathbf n$ point from A to B. Let $v_n$ be the relative point velocity of B minus A projected onto that normal, including angular motion. During integration save each body's linear increment $\mathbf f_i=\mathbf a_i\Delta t$ from gravity and applied force before damping. Define
+\[
+ f_n=(\mathbf f_B-\mathbf f_A)\cdot\mathbf n,\qquad
+ u=v_n-f_n,\qquad a_n=f_n/\Delta t.
+\]
+This changes the target while leaving forces in the simulated velocities. The estimate $u$ omits within-step impact timing, angular acceleration and any intervening changes such as damping. Even in free fall the exact incoming speed depends on when the surfaces meet.
 
-KRB performs two independent corrections during constraint \texttt{preSolve}.
+\subsection{Component B. Predict work}
+Consider a single mass moving normally against a fixed support under constant gravity. Moving it outward by $h$ changes potential by $-m a_n h$. For an elastic reflection, balancing that change against normal kinetic energy gives $m(w^2-u^2)/2=m a_n h$. The implemented extension uses relative acceleration and multiplies the corrected speed by restitution $e$,
+\[
+ w=e\sqrt{\max(0,u^2+2a_n h)}.
+\]
+A floor reduces launch speed and a ceiling can increase it. Common linear acceleration cancels. For $e<1$ the unclamped change in squared launch speed is scaled by $e^2$. Clamping can exhaust the available speed. Neither case generally pays the full work. A changing normal, external forcing or rotation also breaks the simple gravitational derivation.
 
-\subsection{Component A: Force velocity compensation}
-
-With symplectic Euler, integration updates velocity before the constraint solve (Equation~\ref{eq:force_drift}), so restitution and joint bias see $v_{\mathrm{solver}}$ rather than the pre-force relative velocity. Store the per-body force increment $v_{\mathrm{force}} = a_{\mathrm{ext}} \cdot \Delta t$ during integration and subtract it from the relative velocity seen at setup. That recovers the true impact normal velocity before restitution or bias is applied:
-\begin{equation}
-v_{\mathrm{impact}} = v_{\mathrm{relative}} - (v_{\mathrm{force},B} - v_{\mathrm{force},A}).
-\label{eq:component_a}
-\end{equation}
-The correction is independent of the bias method.
-
-\subsection{Component B: Kinematic energy balancing}
-
-After Component~A, tax (or credit) the launch speed for the potential-energy work of this step's expected correction $\Delta h$ (Section~\ref{sec:deff}). For a dynamic body on a static floor, center-of-mass motion along $\mathbf{n}$, free-flight rewind is $v_{\mathrm{impact}}^2 = v_{\mathrm{surf}}^2 - 2(\mathbf{a}\cdot\mathbf{n})\Delta h$. Equivalently, $\Delta E_p = -m(\mathbf{a}\cdot\mathbf{n})\Delta h$ taken from $\tfrac12 m v^2$ gives $\Delta(v^2) = 2(\mathbf{a}\cdot\mathbf{n})\Delta h$, so $m$ cancels. The implementation uses the relative normal acceleration $\mathbf{a}_{\mathrm{rel}} = \mathbf{a}_B - \mathbf{a}_A$ (Listing~\ref{lst:contact}, $\texttt{forceVn}/\Delta t$):
-\begin{equation}
-v_{\mathrm{surf}} = \sqrt{\max\bigl(0,\, v_{\mathrm{impact}}^2 + 2 (\mathbf{a}_{\mathrm{rel}} \cdot \mathbf{n}) \Delta h\bigr)},
-\qquad v_{\mathrm{final}} = e\, v_{\mathrm{surf}}.
-\label{eq:vsurf}
-\end{equation}
-Ground collisions ($\mathbf{a}_{\mathrm{rel}}\cdot\mathbf{n}<0$) tax launch speed; ceiling collisions credit it. If both bodies share the same $\mathbf{a}_{\mathrm{ext}}$, $\mathbf{a}_{\mathrm{rel}}=\mathbf{0}$ and Component~B is a no-op. Rotation, tangent motion, and impulse work are outside this identity (Section~\ref{sec:limitations}).
-
-\subsection{Effective displacement prediction}
-\label{sec:deff}
-
-Contacts and distance joints share Equation~\eqref{eq:vsurf}; they do not share $\Delta h$.
-
-For a bouncing contact, the kinematic bounce $v_{\mathrm{launch}} = -e\cdot v_{\mathrm{impact}}$ clears some overlap before the position pass. After slop $s$,
-\begin{align}
-d_{\mathrm{eff}} &= \max\bigl(0,\, (d - s) - v_{\mathrm{launch}}\Delta t\bigr),
-\label{eq:deff}\\
-\Delta h &= \min(d_{\mathrm{eff}}, \Delta h_{\max})\cdot\Gamma,
-\label{eq:deltah}
-\end{align}
-with $\Gamma = 1-(1-\beta)^n$ over $n$ position iterations. Distance joints use the bias travel $\Delta h_{\mathrm{joint}} = \beta C$ (Section~\ref{sec:joints}), not $\Gamma$.
-
-These $\Delta h$ values are explicit predictors of Baumgarte travel, not a measurement of the later position pass. Using the pre-tax $v_{\mathrm{launch}}$ keeps $\Delta h$ closed-form; a post-tax $v_{\mathrm{final}}$ would make it implicit. On a ground tax the predictor is then slightly low---same sign as the original leak. $\Gamma$ is the isolated geometric series, not a fit to coupled NGS. If $v_{\mathrm{launch}}\Delta t$ already clears $(d-s)$, $d_{\mathrm{eff}}=0$ and there is no loop.
-
-\section{Constraint application}
-\label{sec:constraints}
-
-\subsection{Contacts and speculative gaps}
-
-For physical overlap ($d > 0$), both Component~A and Component~B are required. Speculative contacts (created before overlap, $d < 0$) use Component~A only since $\Delta h = 0$. Apply restitution bias when enabled and velocity exceeds a threshold or a speculative gap closes too fast. Resting contacts must not receive an $e=1$ launch bias.
+\subsection{Predicting contact travel}
+For penetration $d$, slop $s$, correction cap $L$, factor $\beta$ and $N$ position iterations, use the unadjusted launch $b=-eu$,
+\[
+ h=\min(L,\max(0,d-s-b\Delta t))\,[1-(1-\beta)^N].
+\]
+The bracket sums repeated fractional corrections of an isolated error. Using $b$ avoids an implicit solve and can underestimate remaining overlap when $w<b$. Caps and neighboring constraints can further change realized travel. A speculative gap has $h=0$. A non-bouncing contact has no launch to reduce.
 
 \subsection{Distance joints}
-\label{sec:joints}
-
-Distance joints must apply Component~B to avoid energy leak when Baumgarte correction does work against gravity, but cap it so a resting joint is not paralyzed. The audited correction is
-\begin{equation}
-v_{\mathrm{bias\_actual}} = \sqrt{\max\bigl(0,\, v_{\mathrm{bias}}^2 - 2 (\mathbf{a}_{\mathrm{rel}} \cdot \mathbf{n}) (\beta C)\bigr)},
-\label{eq:joint_bias}
-\end{equation}
-where $v_{\mathrm{bias}} = \beta C / \Delta t$ and $\Delta h_{\mathrm{joint}} = \beta C$. If kinetic energy cannot pay the PE tax, the joint retains a microscopic Baumgarte sag---bounded audit rather than infinite stiffness.
+For signed length error $C$ (current minus target), set $q=\beta C/\Delta t$. A positive error requests inward travel, hence the opposite work sign. The signed bias added to measured relative speed is
+\[
+ B=\operatorname{sgn}(q)\sqrt{\max(0,q^2-2a_n\beta C)}-f_n.
+\]
+Here $\beta C$ estimates bias travel. A velocity target need not produce that displacement. This heuristic permits residual error and does not account for all work done by a swinging joint.
 
 \section{Implementation}
 \label{sec:implementation}
 
-KRB runs at contact and distance-joint \texttt{preSolve}, before the velocity iteration loop. Prerequisites: symplectic Euler with per-body \texttt{forceVelocity} ($a_{\mathrm{ext}} \Delta t$), Baumgarte position correction with factor $\beta$, position iteration count $n$, and penetration slop. Store $v_{\mathrm{force}} = a_{\mathrm{ext}}\Delta t$ per dynamic body at integrate (before the constraint solve); here $a_{\mathrm{ext}}$ is gravity plus external force before linear damping; the store is zero for sleeping or infinite-mass bodies. Full listings in supplement; Listings~\ref{lst:contact} and~\ref{lst:joint} show the measured recipes for contacts and distance joints. The paper listings are the recipe; production Gearbox2D sources include additional wake/sleep gates and SIMD interleave that are not shown here.
-
-\subsection{Contact and joint setup}
-
+Listings below summarize target construction. The stored linear increment is zero for sleeping or infinite-mass bodies. The contact listing uses $n$ for the normal and $N$ for the iteration count. Production also gates restitution on supported wake and can scale non-bouncing position repair on recent wake. The supplement includes pseudocode and identifies the exact scalar and SIMD implementation revision.
 \lstset{
 	basicstyle=\footnotesize\ttfamily,
 	aboveskip=2pt,
@@ -139,7 +90,7 @@ shouldBounce = enableRestitution &&
 if (shouldBounce) {
   if (depth > 0) {
     depthAfterVelocity = max(0, (depth - slop) - vBounce * dt)
-    cumulativeFactor = 1 - pow(1 - beta, n)
+    cumulativeFactor = 1 - pow(1 - beta, N)
     expectedDisplacement =
       min(depthAfterVelocity, maxPosCorr) * cumulativeFactor
   } else { expectedDisplacement = 0 }
@@ -162,68 +113,53 @@ bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn
 During the velocity solve, $-\mathrm{forceVn}$ is folded into \texttt{bias} so \texttt{relative\_vn} is not double-corrected.
 
 \section{Evaluation}
-\label{sec:evaluation}
+We tested the Gearbox2D 1.0.0 candidate using the engine revision identified in the supplement. Dataset A toggles the full KRB compile switch. This comparison cannot separate the two components. Native runs use 60 steps/s, eight velocity and three position iterations, $\beta=0.2$, slop 0.016, elastic contacts, no friction or damping, and sleep disabled. We report translational plus rotational kinetic energy and gravitational potential divided by the initial total. Potential references are fixed within each scene. Changing the reference changes the ratio. Each trajectory is one initial condition. Windows below are disjoint and exclude their right endpoint.
 
-Four datasets: A $600\,\mathrm{s}$ energy ablation; D native \texttt{world.step()} wall-time; B/C in supplement. Protocol: $dt = 1/60$, $e = 1$, zero friction and damping, sleep off; Datasets~A and~C use stock \texttt{World()} plus \texttt{constants.h} (\texttt{velocity\_iterations}$=8$, \texttt{position\_iterations}$=3$, $\beta = 0.2$, slop $0.016$, restitution threshold $0.01$). The ablation switch is full KRB on/off. $E = E_k + E_p$ (including rotational KE); the reported ratio is $E/E_0$.
+\subsection{A. Matched engine runs}
+\begin{center}
+\begin{tabular}{lrr}
+\hline
+Ratio at 600 s & Enabled & Disabled \\
+\hline
+Floor & 1.00990 & 6.53393 \\
+Enclosure & 1.19576 & escaped \\
+Five-ball cradle & 1.05137 & 1.78196 \\
+Single bob (control) & 0.127897 & 0.127893 \\
+\hline
+\end{tabular}
+\end{center}
+Figure~\ref{fig:ablation} uses one sample per second before averaging. On the floor, a 1 kg ball drops 9 m under $10$ m/s$^2$. At 600 s the ratio is 1.00990 with KRB and 6.53393 without it. A separate trace of every completed step with KRB spans 0.987655 to 1.01237. Its 60 s means span 0.999901 to 1.000138. The highest sampled center exceeds release by 0.213 mm. Integration phase affects instantaneous energy, so neither the endpoint nor a mean establishes exact conservation.
 
-\small
-\begin{table}[htb]
-  \caption{Dataset~A ablation: $E/E_0$ at $600\,\mathrm{s}$ (compile-time KRB on/off).}
-  \label{tab:dataset-a}
-  \centering
-  \begin{tabular}{@{}lclll@{}}
-    \hline
-    Scene & KRB & $E/E_0$ & Win.\ mean & Outcome \\
-    \hline
-    Floor bounce & on & $0.999$ & $1.000$ & bounded \\
-    Floor bounce & off & $6.53$ & climbing & runaway \\
-    High-pressure circle & on & --- & $1.00$ & stayed in box \\
-    High-pressure circle & off & --- & --- & escaped, step $161$ \\
-    Newton's cradle & on & $1.05$ & $1.05$ after $t=300$ & plateau \\
-    Newton's cradle & off & $1.78$ & climbing & $78\%$ above release \\
-    \hline
-  \end{tabular}
-\end{table}
+In the 3 m high enclosure under $400$ m/s$^2$, KRB keeps the ball inside for 600 s. The final ratio is 1.19576. One-second samples span 0.672885 to 1.32679 even though their 60 s means span only 0.989787 to 1.006166. Without KRB the last recorded ratio is 10.4118 at 2 s. Escape occurs at step 161. There is no energy sample at escape and no 600 s endpoint.
 
-Dataset~C continues KRB-on traces to $8\,\mathrm{h}$; see supplement for figures and full results. Dataset~B places Gearbox2D next to unmodified Box2D-WASM, p2.js, and Matter.js for whole-engine context; see supplement for details.
+The five-ball cradle finishes at 1.05137 with KRB and 1.78196 without it. Both builds retain the engine's suspended-chain transfer rule, which can use a donor speed recorded partway through the step. A single suspended bob with the same release retains only 0.127897 and 0.127893 respectively. A plausible chain total can conceal losses and gains in different operations. These runs do not validate individual impacts or establish the cause of the residual surplus.
 
-\subsection{Cost}
-\label{sec:dataset-d}
+\subsection{B. Whole engines}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.85\linewidth]{../figures/fig-energy-engines.pdf}
+\caption{Whole-engine floor and cradle runs sampled once per second. The near-zero floor trace can fall slightly below zero because potential is measured from contact.}
+\end{figure}
+At 600 s the floor and cradle ratios respectively are 6.60555 and 0.22065 for Box2D-WASM 7.0.0, 0.37638 and 0.31992 for p2.js 0.7.1, and $-0.00032$ and 0.00007 for Matter.js 0.19.0. Gearbox2D reproduces the enabled endpoints above. The floor reference places zero potential at touching, so residual overlap can give a negative total. For B the native meter excludes rotational kinetic energy. Browser adapters, joint models, defaults, metrics and numerical implementations differ from the native run. A compares the same scenes under the engine switch. B provides context for these scenes.
 
-Per dynamic body, KRB stores $\mathrm{forceVelocity}$; each contact or distance-joint \texttt{preSolve} adds a dot, optional $\Gamma$, a \texttt{workTerm}, one \texttt{sqrt}, and a bias update. No extra PGS, velocity, or position iterations. Table~\ref{tab:dataset-d} reports native \texttt{g++} on/off wall-time.
+\subsection{C. Eight hours}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.85\linewidth]{../figures/fig-energy-dataset-c.pdf}
+\caption{Enabled runs over eight simulated hours. Each plotted point averages six samples in the cradle or sixty in the enclosure. The two vertical scales differ.}
+\end{figure}
+With KRB enabled we logged every 10 s through 28,800 s. The cradle ends at 1.06281 with samples from 0.940736 to 1.08228. The enclosure ends at 1.05064 with samples from 0.658529 to 1.32679. Its first and last 600 s means are 1.00632 and 0.97564. The figure averages 60 s for the cradle and 600 s for the enclosure. Sparse periodic samples can miss excursions and alias oscillations. No disabled eight-hour control was run.
 
-\small
-\begin{table}[htb]
-  \caption{Dataset~D: native \texttt{g++} wall-time per \texttt{world.step()} (mean and range, ms/step). Stack is contact-heavy, not Dataset~A.}
-  \label{tab:dataset-d}
-  \centering
-  \begin{tabular}{@{}lrr@{}}
-    \hline
-    Scene & KRB on & KRB off \\
-    \hline
-    Newton's cradle & $0.051$ ($0.050$--$0.052$) & $0.052$ ($0.050$--$0.053$) \\
-    Large stack & $0.448$ ($0.445$--$0.453$) & $0.426$ ($0.419$--$0.432$) \\
-    \hline
-  \end{tabular}
-\end{table}
+\subsection{D. Native cost}
+On an Intel Core i9-9900KF with optimized GCC builds we timed three repeats per scene per build, each with 100 warmup and 1,000 measured steps. Mean microseconds per step across repeats were 26.40 enabled versus 24.77 disabled for the cradle and 294.25 versus 281.72 for the large stack. Individual enabled stack means ranged from 274.76 to 331.70. We ran the enabled build first. These short whole-scene timings include scheduling noise and changes in solver workload. In particular, escape shortens contact processing in the disabled enclosure. We cannot infer isolated arithmetic overhead or browser performance.
 
-Paper scenes sit in timer scatter; the denser stack is about $+5\%$ mean with non-overlapping repeats (whole-step wall time, not isolated \texttt{preSolve}).
+\section{Limits and counterexamples}
+In a deliberately overlapped control a stationary 1 kg ball begins 60 mm inside a floor under gravity of 10 m/s$^2$, with zero restitution. The first repair raises it by 21.473 mm, as predicted by $(0.060-0.016)(1-0.8^3)$. It ends the step at rest with 0.21473 J more potential energy in both builds. This isolates geometric work in an inconsistent starting configuration.
 
-\section{Limitations}
-\label{sec:limitations}
-
-KRB is a per-constraint audit, not a coupled one: resolving one constraint can force work on another. The KRB-on Newton's cradle trace shows a step from $\sim 0.96$ to $\sim 1.05$ near four minutes (Figure~\ref{fig:ablation}c); see supplement for 8 h results. The Dataset~C enclosure stays in-box but $600\,\mathrm{s}$ windowed $E/E_0$ drifts $1.006 \to 0.976$ (slow loss, not the KRB-off SI gain).
-
-In a replay on engine revision \texttt{71b66a7} at 60 Hz, an isolated bob retained 12.79\% of its release energy after 600 s with either KRB setting. In the five-bob KRB-on run, the first far-end transfer raised group kinetic energy from 13.2170 to 13.4130 using a solver-stage peak recorded 38 steps earlier. In the same replay, successive five-bob transfers began raising the inherited launch budget again at 263 s. It reached 14.7399 at 375 s and held through 600 s. The cradle measures the coupled response to the KRB switch, including these offsetting errors. See \path{notes/cradle-operator-audit.md}.
-
-The reported ablation is full KRB on/off; we cannot attribute the floor-bounce bounded outcome to Component~A vs.\ Component~B individually from these traces alone.
-
-Energy results use the protocol in Section~\ref{sec:evaluation}: single-pass SI/PGS, symplectic Euler, contacts and distance joints, $e = 1$, zero friction and damping, sleep off. Friction dissipates, and $e<1$ skips the bounce tax when \texttt{shouldBounce} is false, so either would mask the audit. A coupled-constraint audit, tunneling, ill-conditioned chains, other integrators, hinge joints, and a switch to XPBD or TGS remain future work.
+A second control needs no initial floor overlap. Three touching frictionless boxes of mass 200, 1 and 1 kg from top to bottom fall 0.2 m onto a fixed floor with zero restitution. At step 34 both builds exceed release energy by 2,121.14 J, including rotational motion. This violates the passive release budget. The switch alone cannot prevent it. The trace does not isolate which operation supplies the excess.
 
 \section{Conclusion}
-
-KRB is a \texttt{preSolve} audit for sequential-impulse solvers: Component~A subtracts symplectic-Euler force drift from the impact velocity, and Component~B taxes the expected correction $\Delta h$. Contact scenes in the Gearbox2D ablation stay bounded; the coupled-constraint gap is in Section~\ref{sec:limitations}. KRB ships in production Gearbox2D, live at the linked site and available for game development.
-
+In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them.
 \small
 \bibliographystyle{jcgt}
 \bibliography{krb}
@@ -232,12 +168,13 @@ KRB is a \texttt{preSolve} audit for sequential-impulse solvers: Component~A sub
 \section*{Index of Supplemental Materials}
 \small
 {\raggedright
-The archive \texttt{krb-supplement.zip} (ISC) contains: \path{README.md}; \path{listings/} (contact, distance-joint, integrate); \path{data/dataset-a/} (600 s ablation), \path{data/dataset-b/} (multi-engine), \path{data/dataset-c/} (8 h continuation), \path{data/timing/} (native wall-time); \path{plots/} (redraw scripts); \path{figures/} (originals). The Gearbox2D source for Datasets A--D is tagged \texttt{krb-jcgt-1} at \url{https://github.com/JSideris/Gearbox2D}.
+The supplement contains raw A--D and control traces, figures, plotting scripts, pseudocode, capture programs and reproduction instructions. Use the engine at revision \path{0837a08738ad6fa11941e34bf8633ceeb60915af} of \url{https://github.com/JSideris/Gearbox2D} with the supplied study files.
 \par}
+
 
 \section*{Author Contact and License}
 \noindent Joshua Sideris, Independent --- \href{mailto:josh.sideris@gmail.com}{josh.sideris@gmail.com}, \href{https://gearbox2d.com}{gearbox2d.com}. Supplemental code and data in \texttt{krb-supplement.zip} are ISC-licensed.
 
-\afterdoc
+\noindent\begin{minipage}{\linewidth}\afterdoc\end{minipage}
 
 \end{document}

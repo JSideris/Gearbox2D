@@ -1,3 +1,5 @@
+> Historical planning notes. The December 2026 candidate uses a pinned engine revision. See build-notes.md for current instructions.
+
 # Phase 0 — KRB JCGT Freeze (2026-09-15)
 
 **Status:** Phase 0–2 complete; packaging fixes applied per review

@@ -1,14 +1,14 @@
 # krb=off dt=0.0166667 warmup_steps=100 timed_steps=1000 repeats=3 build=native_g++ product_note=WASM_shipped_numbers_are_native_ablation
 scene,krb,repeat,mean_ms,p95_ms,notes
-floor-bounce,off,0,0.018645,0.029662,dataset-a-scene
-floor-bounce,off,1,0.00500561,0.006109,dataset-a-scene
-floor-bounce,off,2,0.00507862,0.005891,dataset-a-scene
-bounce-circle,off,0,0.00594671,0.014906,dataset-a-scene
-bounce-circle,off,1,0.00802287,0.019406,dataset-a-scene
-bounce-circle,off,2,0.00584901,0.016026,dataset-a-scene
-cradle,off,0,0.0503854,0.071589,dataset-a-scene
-cradle,off,1,0.0534433,0.084391,dataset-a-scene
-cradle,off,2,0.0509329,0.074043,dataset-a-scene
-large-stack,off,0,0.42657,0.594446,not-dataset-a
-large-stack,off,1,0.432383,0.615409,not-dataset-a
-large-stack,off,2,0.419064,0.574696,not-dataset-a
+floor-bounce,off,0,0.00154647,0.000938,dataset-a-scene
+floor-bounce,off,1,0.00175793,0.001282,dataset-a-scene
+floor-bounce,off,2,0.00144464,0.00083,dataset-a-scene
+bounce-circle,off,0,0.00178105,0.006966,dataset-a-scene
+bounce-circle,off,1,0.00189583,0.008482,dataset-a-scene
+bounce-circle,off,2,0.00173252,0.00685,dataset-a-scene
+cradle,off,0,0.0239603,0.035074,dataset-a-scene
+cradle,off,1,0.0252696,0.037196,dataset-a-scene
+cradle,off,2,0.0250945,0.038981,dataset-a-scene
+large-stack,off,0,0.285897,0.366528,not-dataset-a
+large-stack,off,1,0.277692,0.353835,not-dataset-a
+large-stack,off,2,0.281568,0.404173,not-dataset-a

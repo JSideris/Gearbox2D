@@ -40,23 +40,22 @@ copy "$STUDY/figures/fig-energy-ablation.pdf" "$SRC/figures/fig-energy-ablation.
 copy "$STUDY/figures/fig-energy-engines.pdf" "$SRC/figures/fig-energy-engines.pdf"
 copy "$STUDY/figures/fig-energy-dataset-c.pdf" "$SRC/figures/fig-energy-dataset-c.pdf"
 
+copy "$STUDY/data/README.md" "$SRC/REPRODUCTION.md"
+for file in "$STUDY"/data/controls/*.csv; do
+    copy "$file" "$SRC/data/controls/$(basename "$file")"
+done
+for file in "$STUDY"/data/*-gearbox.csv; do
+    copy "$file" "$SRC/data/dataset-b/$(basename "$file")"
+done
+for file in log-energy.cpp log-timing.cpp log-resting-lift.cpp log-loaded-control.cpp capture-peers.mjs check-results.py; do
+    copy "$STUDY/$file" "$SRC/capture/$file"
+done
+for plot in ablation engines dataset-c; do
+    file="plot-energy-$plot.py"
+    sed 's/Path(__file__).resolve().parent$/Path(__file__).resolve().parent.parent/' "$STUDY/$file" >"$SRC/plots/$file"
+done
+sed -i '/^DATA =/s|$| / "dataset-a"|' "$SRC/plots/plot-energy-ablation.py"
+sed -i '/^DATA =/s|$| / "dataset-b"|' "$SRC/plots/plot-energy-engines.py"
 rm -f "$ZIP"
-(
-	cd "$SRC"
-	zip -q -r "$ZIP" \
-		README.md \
-		LICENSE \
-		listings \
-		data \
-		plots \
-		figures
-)
-
-# Include the later diagnostic replay separately from historical Datasets A–D.
-(
-    cd "$STUDY"
-    zip -q -r "$ZIP" notes/cradle-operator-audit.md data/current-cradle \
-        exploratory/current-cradle log-energy.cpp log-rod-energy.cpp browser-finite-step.js
-)
-
+(cd "$SRC" && zip -qr "$ZIP" README.md REPRODUCTION.md LICENSE listings data plots figures capture)
 echo "wrote $ZIP"

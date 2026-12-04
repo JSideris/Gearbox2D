@@ -1,4 +1,4 @@
-# scene=newtons-cradle krb=on dt=0.0166667 seconds=600 sample_every=60 e0=13.2716 velocity_iterations=8 position_iterations=3 meter=translational e0=pe_only engine=gearbox2d
+# scene=newtons-cradle krb=on dt=0.0166667 seconds=600 sample_every=60 e0=13.2716 balls=5 release_x=3 velocity_iterations=8 position_iterations=3 meter=translational e0=pe_only engine=gearbox2d
 engine,t_s,e_over_e0
 gearbox2d,0,1
 gearbox2d,1,0.979165

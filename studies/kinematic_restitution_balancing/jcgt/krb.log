@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.8.21)  15 SEP 2026 06:56
+This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023/Debian) (preloaded format=pdflatex 2026.8.21)  4 DEC 2026 09:23
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -238,10 +238,10 @@ LaTeX Info: Redefining \cite on input line 694.
 \c@NAT@ctr=\count285
 )
 (/usr/share/texlive/texmf-dist/tex/latex/psnfss/times.sty
-Package: times 2020/03/25 PSNFSS-v9.3 (SPQR) 
+Package: times 2020/03/25 PSNFSS-v9.3 (SPQR)
 )
 (/usr/share/texlive/texmf-dist/tex/latex/psnfss/helvet.sty
-Package: helvet 2020/03/25 PSNFSS-v9.3 (WaS) 
+Package: helvet 2020/03/25 PSNFSS-v9.3 (WaS)
 )
 (/usr/share/texlive/texmf-dist/tex/latex/listings/lstlang1.sty
 File: lstlang1.sty 2023/02/27 1.9 listings language file
@@ -496,49 +496,40 @@ LaTeX Font Info:    Font shape `OT1/phv/m/n' will be
 (Font)              scaled to size 8.99994pt on input line 27.
 LaTeX Font Info:    Font shape `OT1/phv/b/n' will be
 (Font)              scaled to size 8.99994pt on input line 27.
-LaTeX Font Info:    Font shape `OT1/phv/m/n' will be
-(Font)              scaled to size 10.79993pt on input line 28.
-LaTeX Font Info:    Trying to load font information for OT1+pcr on input line 3
-0.
-(/usr/share/texlive/texmf-dist/tex/latex/psnfss/ot1pcr.fd
-File: ot1pcr.fd 2001/06/04 font definitions for OT1/pcr.
-) [1
+[1
 
 {/var/lib/texmf/fonts/map/pdftex/updmap/pdftex.map}{/usr/share/texlive/texmf-di
 st/fonts/enc/dvips/base/8r.enc} <../figures/fig-energy-ablation.pdf>]
 LaTeX Font Info:    Font shape `OT1/phv/m/n' will be
-(Font)              scaled to size 9.85492pt on input line 43.
-LaTeX Font Info:    Font shape `OT1/phv/m/it' in size <10.95> not available
-(Font)              Font shape `OT1/phv/m/sl' tried instead on input line 43.
-LaTeX Font Info:    Font shape `OT1/phv/m/sl' will be
-(Font)              scaled to size 9.85492pt on input line 43.
- [2] [3]
+(Font)              scaled to size 10.79993pt on input line 28.
+
+[2]
 Package hyperref Info: bookmark level for unknown lstlisting defaults to 0 on i
-nput line 132.
- [4]
-Overfull \hbox (23.4316pt too wide) in paragraph at lines 167--168
-\OT1/ptm/m/n/10.95 Datasets A and C use stock \OT1/pcr/m/n/10.95 World() \OT1/p
-tm/m/n/10.95 plus \OT1/pcr/m/n/10.95 constants.h \OT1/ptm/m/n/10.95 (\OT1/pcr/m
-/n/10.95 velocity[]iterations$\OT1/cmr/m/n/10.95 =
- []
-
-
-Overfull \hbox (1.84764pt too wide) in paragraph at lines 210--211
-[]\OT1/ptm/m/n/10 Paper scenes sit in timer scat-ter; the denser stack is about
- $\OT1/cmr/m/n/10 +5%$ \OT1/ptm/m/n/10 mean with non-overlapping
- []
-
-[5]
-Overfull \hbox (3.73491pt too wide) in paragraph at lines 221--222
-\OT1/ptm/m/n/10 KRB is a \OT1/pcr/m/n/10 preSolve \OT1/ptm/m/n/10 au-dit for se
-quential-impulse solvers: Com-po-nent A sub-tracts symplectic-
- []
-
+nput line 83.
+LaTeX Font Info:    Trying to load font information for OT1+pcr on input line 8
+3.
+ (/usr/share/texlive/texmf-dist/tex/latex/psnfss/ot1pcr.fd
+File: ot1pcr.fd 2001/06/04 font definitions for OT1/pcr.
+) [3] [4]
+<../figures/fig-energy-engines.pdf, id=133, 505.89pt x 390.25798pt>
+File: ../figures/fig-energy-engines.pdf Graphic file (type pdf)
+<use ../figures/fig-energy-engines.pdf>
+Package pdftex.def Info: ../figures/fig-energy-engines.pdf  used on input line
+140.
+(pdftex.def)             Requested size: 316.20227pt x 243.9285pt.
+<../figures/fig-energy-dataset-c.pdf, id=134, 505.89pt x 361.35pt>
+File: ../figures/fig-energy-dataset-c.pdf Graphic file (type pdf)
+<use ../figures/fig-energy-dataset-c.pdf>
+Package pdftex.def Info: ../figures/fig-energy-dataset-c.pdf  used on input lin
+e 148.
+(pdftex.def)             Requested size: 316.20227pt x 225.85974pt.
+ [5]
+[6 <../figures/fig-energy-engines.pdf> <../figures/fig-energy-dataset-c.pdf>]
 (./krb.bbl (./krb.brf)
 \tf@brf=\write3
 \openout3 = `krb.brf'.
 
- [6]
+ [7]
 Underfull \hbox (badness 3471) in paragraph at lines 36--36
 []\OT1/ptm/m/sc/10 Catto, E.  \OT1/ptm/m/n/10 Soft con-straints.  Pre-sented at
  the Game De-vel-op-ers Con-fer-ence,
@@ -546,41 +537,41 @@ Underfull \hbox (badness 3471) in paragraph at lines 36--36
 
 
 Underfull \hbox (badness 1173) in paragraph at lines 36--36
-\OT1/ptm/m/n/10 San Fran-cisco, CA, 2011.  URL: [][]$\OT1/pcr/m/n/10 https : / 
+\OT1/ptm/m/n/10 San Fran-cisco, CA, 2011.  URL: [][]$\OT1/pcr/m/n/10 https : /
 / box2d . org / files / ErinCatto _
  []
 
-) [7]
-Underfull \hbox (badness 10000) in alignment at lines 237--237
+)
+Underfull \hbox (badness 10000) in alignment at lines 178--178
 [][] [] []
  []
 
-LaTeX Font Info:    Trying to load font information for TS1+ptm on input line 2
-37.
+LaTeX Font Info:    Trying to load font information for TS1+ptm on input line 1
+78.
 (/usr/share/texlive/texmf-dist/tex/latex/psnfss/ts1ptm.fd
 File: ts1ptm.fd 2001/06/04 font definitions for TS1/ptm.
 )
-<CC-BY-ND.png, id=214, 97.0827pt x 33.9669pt>
+<CC-BY-ND.png, id=229, 97.0827pt x 33.9669pt>
 File: CC-BY-ND.png Graphic file (type png)
 <use CC-BY-ND.png>
-Package pdftex.def Info: CC-BY-ND.png  used on input line 237.
+Package pdftex.def Info: CC-BY-ND.png  used on input line 178.
 (pdftex.def)             Requested size: 71.13188pt x 24.8884pt.
- [8 <./CC-BY-ND.png>] (./krb.aux)
+ [8] [9 <./CC-BY-ND.png>] (./krb.aux)
  ***********
 LaTeX2e <2023-11-01> patch level 1
 L3 programming layer <2024-01-22>
  ***********
 Package rerunfilecheck Info: File `krb.brf' has not changed.
-(rerunfilecheck)             Checksum: 5C186CD47B86D548E5C144265AD6223A;465.
- ) 
+(rerunfilecheck)             Checksum: CA9F35F63DA16923A20A641EA97F513C;419.
+ )
 Here is how much of TeX's memory you used:
- 14702 strings out of 476182
- 232153 string characters out of 5795595
- 2038975 words of memory out of 5000000
- 36411 multiletter control sequences out of 15000+600000
- 592519 words of font info for 108 fonts, out of 8000000 for 9000
+ 14681 strings out of 476182
+ 232271 string characters out of 5795595
+ 2042975 words of memory out of 5000000
+ 36400 multiletter control sequences out of 15000+600000
+ 586897 words of font info for 99 fonts, out of 8000000 for 9000
  14 hyphenation exceptions out of 8191
- 105i,12n,107p,852b,2111s stack positions out of 10000i,1000n,20000p,200000b,200000s
+ 105i,12n,107p,692b,2113s stack positions out of 10000i,1000n,20000p,200000b,200000s
 </usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmbx10.pfb></us
 r/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmex10.pfb></usr/shar
 e/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb></usr/share/texl
@@ -591,14 +582,13 @@ ype1/public/amsfonts/cm/cmr8.pfb></usr/share/texlive/texmf-dist/fonts/type1/pub
 lic/amsfonts/cm/cmsy10.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/couri
 er/ucrr8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/helvetic/uhvb8a.pf
 b></usr/share/texlive/texmf-dist/fonts/type1/urw/helvetic/uhvr8a.pfb></usr/shar
-e/texlive/texmf-dist/fonts/type1/urw/helvetic/uhvro8a.pfb></usr/share/texlive/t
-exmf-dist/fonts/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf-dist/fonts
-/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf-dist/fonts/type1/urw/time
-s/utmri8a.pfb>
-Output written on krb.pdf (8 pages, 254255 bytes).
+e/texlive/texmf-dist/fonts/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf
+-dist/fonts/type1/urw/times/utmr8a.pfb></usr/share/texlive/texmf-dist/fonts/typ
+e1/urw/times/utmri8a.pfb>
+Output written on krb.pdf (9 pages, 329411 bytes).
 PDF statistics:
- 304 PDF objects out of 1000 (max. 8388607)
- 245 compressed objects within 3 object streams
- 74 named destinations out of 1000 (max. 500000)
- 11 words of extra memory for PDF output out of 10000 (max. 10000000)
+ 325 PDF objects out of 1000 (max. 8388607)
+ 247 compressed objects within 3 object streams
+ 67 named destinations out of 1000 (max. 500000)
+ 21 words of extra memory for PDF output out of 10000 (max. 10000000)
 

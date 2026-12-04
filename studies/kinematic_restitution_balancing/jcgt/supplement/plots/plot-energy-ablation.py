@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Dataset A ablation figure from the supplement zip layout."""
+"""Build the Dataset A ablation figure for the KRB note (PDF + PNG)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data" / "dataset-a"
-FIG = ROOT / "figures"
+HERE = Path(__file__).resolve().parent.parent
+DATA = HERE / "data" / "dataset-a"
+FIG = HERE / "figures"
 
 COLOR_ON = "#0072B2"
 COLOR_OFF = "#D55E00"
@@ -100,10 +100,10 @@ def main() -> None:
 	ax.plot(wt, wr, color=COLOR_ON, lw=1.2, label="KRB on (60 s mean)")
 	ax.plot(circle_off[0], circle_off[1], color=COLOR_OFF, lw=1.2, marker="o", ms=3.5, label="KRB off")
 	if circle_off[2] is not None:
-		ax.plot(circle_off[2], circle_off[1][-1], marker="x", ms=8, mew=1.4, color=COLOR_OFF, zorder=3)
+		ax.axvline(circle_off[2], color=COLOR_OFF, ls=":", lw=0.7)
 		ax.annotate(
 			f"escaped\n$t={circle_off[2]:.1f}\\,\\mathrm{{s}}$",
-			xy=(circle_off[2], circle_off[1][-1]),
+			xy=(circle_off[2], 7.5),
 			xytext=(90, 8.2),
 			fontsize=7,
 			color=COLOR_OFF,

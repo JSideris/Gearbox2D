@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Dataset B four-engine figure from the supplement zip layout."""
+"""Build the Dataset B four-engine figure for the KRB note (PDF + PNG)."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data" / "dataset-b"
-FIG = ROOT / "figures"
+HERE = Path(__file__).resolve().parent.parent
+DATA = HERE / "data" / "dataset-b"
+FIG = HERE / "figures"
 
+# Wong / colorblind-safe. Gearbox matches Figure 1 "KRB on".
 COLORS = {
 	"gearbox2d": "#0072B2",
 	"box2dwasm": "#D55E00",
