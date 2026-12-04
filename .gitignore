@@ -82,3 +82,7 @@ runQueryBench
 !/studies/kinematic_restitution_balancing/
 /site/benchmarks/spring-profile/
 /cpp/tests/loaded_stack_energy_tests.cpp
+
+# Generated LaTeX cross-references and build log
+/studies/kinematic_restitution_balancing/jcgt/krb.aux
+/studies/kinematic_restitution_balancing/jcgt/krb.log
