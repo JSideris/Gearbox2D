@@ -1,0 +1,22 @@
+diff --git a/cpp/src/solvers/distance-joint.cpp b/cpp/src/solvers/distance-joint.cpp
+index d0f5e23..a31e526 100644
+--- a/cpp/src/solvers/distance-joint.cpp
++++ b/cpp/src/solvers/distance-joint.cpp
+@@ -101,7 +101,7 @@ void DistanceJoint::preSolve(float dt) {
+     float workTerm = 2.0f * accVn * expectedDisplacement;
+     
+     float v_bias_sq = v_bias_ideal * v_bias_ideal;
+-    float adjusted_v_bias_sq = std::max(0.0f, v_bias_sq - workTerm);
++    float adjusted_v_bias_sq = v_bias_sq;
+     float v_bias_actual = std::sqrt(adjusted_v_bias_sq);
+     bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn;
+     } else {
+@@ -237,7 +237,7 @@ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+ 
+     V128 v_bias_sq = v128_mul_f32(v_bias_ideal, v_bias_ideal);
+     
+-    V128 adjusted_v_bias_sq = v128_max_f32(zero_v, v128_sub_f32(v_bias_sq, workTerm));
++    V128 adjusted_v_bias_sq = v_bias_sq;
+     V128 v_bias_actual = v128_sqrt_f32(adjusted_v_bias_sq);
+     
+     V128 v_bias_ideal_gt_zero = v128_gt_f32(v_bias_ideal, zero_v);

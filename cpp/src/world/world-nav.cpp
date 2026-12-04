@@ -52,6 +52,17 @@ void World::navCancel(int id) { navSystem().cancel(id); }
 void World::navClearRequests() { navSystem().clearRequests(); }
 
 #ifdef __EMSCRIPTEN__
+bool World::navSetTerrainWeights(emscripten_val weights) {
+    if (!navHasGrid()) return false;
+    auto& grid = *navSys->grid;
+    if (weights.isNull()) return navSys->setTerrainWeights({});
+    if (weights["length"].as<double>() != grid.size()) return false;
+    std::vector<double> copy(grid.size());
+    emscripten_val view(emscripten::typed_memory_view(copy.size(), copy.data()));
+    view.call<void>("set", weights);
+    return navSys->setTerrainWeights(std::move(copy));
+}
+
 emscripten_val World::navGetHeader() { auto& n = navSystem(); return emscripten_val(emscripten::typed_memory_view(n.header.size(), n.header.data())); }
 emscripten_val World::navGetRequestView() { auto& n = navSystem(); return emscripten_val(emscripten::typed_memory_view(n.requestIn.size(), n.requestIn.data())); }
 emscripten_val World::navGetDiscView() { auto& n = navSystem(); return emscripten_val(emscripten::typed_memory_view(n.discIn.size(), n.discIn.data())); }

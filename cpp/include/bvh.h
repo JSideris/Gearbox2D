@@ -183,6 +183,7 @@ public:
     Aabb bounds;
     BvhNode* parent;
     bool isLeaf;
+    bool disjointDescendants = false;
     int height;
     int childCount;
 
@@ -245,6 +246,7 @@ public:
 
     void updateBounds() {
         if (isLeaf) return;
+        disjointDescendants = false;
         
         bounds = Aabb();
         for (int i = 0; i < childCount; ++i) {
@@ -749,23 +751,29 @@ private:
     
     // Self-collision detection within a single subtree
     void detectSelfCollisionsRecursive(BvhNode* node) {
-        if (!node || !node->aggregated.containsAwake || !node->aggregated.mayContainSelfCollisions) return;
-        
-        if (node->isLeaf) return; // Leaf nodes can't have self-collisions
-        
-        // Check children against each other
+        if (!node || node->isLeaf || node->disjointDescendants ||
+            !node->aggregated.containsAwake || !node->aggregated.mayContainSelfCollisions) return;
+
+        // Cache a geometric proof only. Filter, sensor, sleep and user-data
+        // edits cannot make disjoint bounds overlap. A refit invalidates it.
+        bool disjoint = true;
         for (int i = 0; i < node->childCount; ++i) {
             for (int j = i + 1; j < node->childCount; ++j) {
-                detectCollisionsRecursive(node->children[i], node->children[j]);
+                auto* a = node->children[i];
+                auto* b = node->children[j];
+                if (disjoint && !a->bounds.overlaps(b->bounds)) continue;
+                disjoint = false;
+                detectCollisionsRecursive(a, b);
             }
         }
-        
-        // Recursively check self-collisions within each child subtree
         for (int i = 0; i < node->childCount; ++i) {
-            detectSelfCollisionsRecursive(node->children[i]);
+            auto* child = node->children[i];
+            detectSelfCollisionsRecursive(child);
+            disjoint &= child->isLeaf || child->disjointDescendants;
         }
+        node->disjointDescendants = disjoint;
     }
-    
+
 public:
     Bvh() : root(nullptr) {}
     

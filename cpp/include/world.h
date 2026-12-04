@@ -19,6 +19,9 @@
 
 #include "debug.h"
 #include "vec2.h"
+#include "force-field.h"
+#include "aerodynamics.h"
+#include "buoyancy.h"
 #include "bvh.h"
 #include "collision-solver.h"
 #include "constants.h"
@@ -76,9 +79,14 @@ struct ContactConstraint {
     float restitution;
     float normalImpulse, frictionImpulse;
     float frictionNormalBase;
+    float frictionSupportCap = -1.f;
+    float cachedFrictionImpulse = 0.0f;
     float krbPositionScale;
     ContactID id;
     bool inIsland;
+    bool loadedFace = false;
+    ContactConstraint* nextSupport = nullptr;
+    unsigned incomingLinks = 0;
     
     Vec2 localAnchorA, localAnchorB, localNormalA;
 
@@ -101,7 +109,7 @@ struct ContactConstraint {
 
 struct StoredImpulse {
     ContactID id;
-    Vec2 localPointA;
+    float initialFrictionImpulse;
     float normalImpulse;
     float frictionImpulse;
 };
@@ -131,6 +139,18 @@ struct ContactLoadPair {
     float effectiveMass;
 };
 
+struct SupportRow {
+    ContactConstraint* contact;
+    int bodyIndex;
+    Vec2 axis;
+    float moment, weight;
+};
+
+struct SupportPath {
+    size_t begin, end;
+    float effectiveMass;
+};
+
 struct Island {
     std::vector<Body*> bodies;
     std::vector<ContactConstraint*> contacts;
@@ -140,6 +160,8 @@ struct Island {
     std::vector<std::vector<Joint*>> jointBatches;
 
     std::vector<ContactLoadPair> loadPairs;
+    std::vector<SupportRow> supportRows;
+    std::vector<SupportPath> supportPaths;
     bool canSleep;
     int chainPathCount = 0;
     int chainEligibleContactCount = 0;
@@ -151,12 +173,20 @@ struct Island {
     Island() : canSleep(false) {}
 
     void clear() {
-        bodies.clear();
-        contacts.clear();
-        joints.clear();
-        loadPairs.clear();
-        contactBatches.clear();
-        jointBatches.clear();
+        // Discard oversized buffers after topology changes. Steady islands keep
+        // their member storage, while DFS always reconstructs membership.
+        auto recycle = [](auto& entries) {
+            if (entries.size() < entries.capacity() / 4) entries.shrink_to_fit();
+            entries.clear();
+        };
+        recycle(bodies);
+        recycle(contacts);
+        recycle(joints);
+        recycle(loadPairs);
+        recycle(supportRows);
+        recycle(supportPaths);
+        // _colorIsland recycles each contact batch when rebuilding the coloring.
+        recycle(jointBatches);
         canSleep = false;
         chainPathCount = 0;
         chainEligibleContactCount = 0;
@@ -189,6 +219,7 @@ private:
     bool hasFriction = true;
     bool hasKrb = true;
     std::vector<ContactConstraint> contactConstraints;
+    std::vector<std::vector<ContactConstraint*>> bodyToContacts;
     std::vector<float> eventData;
 #ifdef GEARBOX_MT
     std::mutex eventMutex;
@@ -206,8 +237,21 @@ private:
     std::vector<std::unique_ptr<ThreadLocalSolver>> mtSolvers;
 #endif
 
+    std::vector<Island> islandScratch;
+#ifdef GEARBOX_MT
+    struct SpringWorkRange {
+        size_t begin, end;
+        std::vector<size_t> islands;
+    };
+    std::vector<SpringWorkRange> springWork;
+    void planSpringWork(const std::vector<Island>& islands);
+#endif
+    bool awakeJointGraphValid = false;
+#ifdef GEARBOX_MT
+    size_t velocityBatchSize = 1;
+    size_t positionBatchSize = 1;
+#endif
     std::vector<SolverData> solverBodies;
-    std::vector<uint8_t> solverBodyActive;
     std::vector<float> pendulumPeakMechE;
 private:
 
@@ -249,20 +293,28 @@ private:
     void _maybePruneBodyContactCounts();
     void _maybePrunePairs();
 
-    void _buildAndProcessIslands(float dt, int substepIndex);
-    void _colorIsland(Island& island);
+    void releaseFixtureSlot(Fixture* fixture);
+    bool _hasOnlyCenteredRoundFixtures() const;
+    void _syncFixturesSIMD(float dt, bool centeredRound);
+    template<bool centeredRound> void _syncFixtureLayoutSIMD(float dt);
+    void _buildAndProcessIslands(float dt, int substepIndex, bool centeredRound);
+    void _colorIsland(Island& island, std::vector<uint64_t>& bodyBatchMasks);
     void _characterizeIslandChainResidual(Island& island);
     void _applyIslandChainRestitution(Island& island, const std::vector<Vec2>& prePgsV);
     void _applyWorldPendulumPackChainMap(const std::vector<Vec2>& prePgsV);
     void _reprojectIslandJointsAfterChainMap(Island& island);
     void _solveIslandVelocity(Island& island, float dt, int substepIndex, std::vector<Vec2>& prePgsAll);
     void _solveIslandPosition(Island& island, float dt, int substepIndex);
+    void checkIslandSleep(Island& island, int substepIndex);
 
     std::unique_ptr<nav::NavSystem> navSys;
 
 public:
     Bvh bvh;
 #ifdef GEARBOX_BROWSER_BENCH
+    size_t benchIslandsThatGrew = 0;
+    size_t benchIslandMemberSlots = 0;
+    size_t benchJointColorMaskEntries = 0;
     unsigned benchCandidates() const { return bvh.collisionPairs.size(); }
     unsigned benchLeafUpdates() const { return bvh.leafUpdates; }
     unsigned benchWorkerTasks() const {
@@ -283,6 +335,30 @@ public:
 
     World();
     ~World();
+    bool setWater(float x, float y, float density, bool drag = false, float vx = 0, float vy = 0);
+    void clearWater();
+    bool setBuoyancy(int id, float depth, const std::vector<Vec2>& hull);
+    void clearBuoyancy(int id);
+    void refreshBuoyancy(int id);
+    Submersion getSubmersion(int id) const;
+    bool setAir(float vx, float vy, float density, float sound = 343);
+    bool setSpeedCurve(int id, bool mach, std::vector<SpeedPoint> points);
+    bool setAirGrid(AirGrid grid, float sound = 343);
+    bool setAerodynamics(int id, AerodynamicsDef def);
+    bool setSilhouetteDrag(int id, AerodynamicsDef def);
+    bool setAutomaticDrag(int id, float cd, float depth, float shear = 0, bool selfShielding = false);
+    bool setLiftingSurfaces(int id, const std::vector<LiftingSurface>& wings);
+    bool setDragSurfaces(int id, float cd, const std::vector<DragSurface>& surfaces, float shear = 0);
+    void disableAerodynamics(int id);
+    void invalidateAerodynamicGeometry(int id);
+    void fixtureGeometryChanged(int id);
+#ifdef GEARBOX_AERO_TEST
+    const AeroBody& aeroTestEntry(int id) { return aeroBodies.at(getBody(id)); }
+    double aeroTestWidth(int id, Vec2 normal, bool useCache);
+#endif
+    unsigned createForceField(ForceFieldDef def);
+    bool updateForceField(unsigned id, ForceFieldDef def);
+    void removeForceField(unsigned id);
 
     void setVelocitySubSteps(int substeps) { velocitySubSteps = std::max(1, substeps); }
     int getVelocitySubSteps() const { return velocitySubSteps; }
@@ -306,6 +382,7 @@ public:
     }
 
     int createBody(int id, emscripten_val options);
+    int editTerrainFixture(int bodyId, int fixtureId, emscripten_val options);
     int createFixture(int bodyId, int fixtureId, emscripten_val options, bool recomputeMass = true);
     int removeObject(int id);
 
@@ -410,6 +487,7 @@ public:
     void navClearRequests();
     nav::NavSystem& navSystem();
 #ifdef __EMSCRIPTEN__
+    bool navSetTerrainWeights(emscripten_val weights);
     emscripten_val navGetHeader();
     emscripten_val navGetRequestView();
     emscripten_val navGetDiscView();
@@ -433,6 +511,24 @@ public:
     void _doContactManagement();
     void _doResolution(float dt, int substepIndex);
     void clear();
+
+private:
+    template<bool HasAerodynamics> void integrateVelocityLanes(float dt);
+    AirSample air;
+    float soundSpeed = 343;
+    std::unique_ptr<AirGrid> airGrid;
+    std::unordered_map<Body*, AeroBody> aeroBodies;
+    std::unordered_map<Body*, BuoyantBody> buoyantBodies;
+    Vec2 waterPoint;
+    float waterDensity = 0;
+    bool waterDrag = false;
+    Vec2 waterVelocity;
+    bool hasActiveBuoyancy = false;
+    void applyBuoyancy(float dt);
+    bool buoyancyBalancesWeight(const Body& body) const;
+    void applyAerodynamics(float dt);
+    std::unique_ptr<ForceFieldState> forceFields;
+    unsigned nextForceFieldId = 1;
 };
 
 #endif

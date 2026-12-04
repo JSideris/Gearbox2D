@@ -1,6 +1,10 @@
+import type { FlatWater } from "./Buoyancy.js";
+import { finite, positiveSoundSpeed, uniformAirProperties, type AirGrid, type UniformAir } from "./Aerodynamics.js";
 import { BODY_ID_OFFSET, FIXTURE_ID_OFFSET, MAX_BODIES, MAX_FIXTURES } from "./constants.js";
 import { BufferView } from "./BufferAccessor.js";
 import { Body } from "./Body.js";
+import { ForceField, type ForceFieldOptions } from "./ForceField.js";
+import { Terrain, type TerrainOptions } from "./Terrain.js";
 import { Fixture } from "./Fixture.js";
 import { HingeJoint, DistanceJoint, SpringJoint, GearJoint } from "./joints.js";
 import type { BodyOptions, FixtureOptions, JointOptions, QueryOptions, RaycastHit, RaycastOptions } from "./types.js";
@@ -231,6 +235,48 @@ export class World {
 		this.nextInternalBodyId = nextBodyId;
 		this.nextInternalFixtureId = nextFixtureId;
 		this.nextInternalJointId = nextJointId;
+	}
+
+	/** Replace the gravity-aligned water plane and optional current. */
+	setWater({ surfacePoint, density = 1000, drag = false, velocity = { x: 0, y: 0 } }: FlatWater) {
+		if (!this.world.setWater(surfacePoint.x, surfacePoint.y, density, drag, velocity.x, velocity.y))
+			throw new RangeError(
+				"Water requires a finite surface point, finite current and nonnegative finite density",
+			);
+	}
+
+	clearWater() {
+		this.world.clearWater();
+	}
+
+	/** Replace the atmosphere. Grid samples interpolate bilinearly and clamp at the edges. */
+	setAir(air: UniformAir | AirGrid) {
+		if ("samples" in air) {
+			const sound = positiveSoundSpeed(air.speedOfSound);
+			const { columns, rows, origin, spacing, samples } = air;
+			if (
+				!Number.isSafeInteger(columns) ||
+				!Number.isSafeInteger(rows) ||
+				columns < 1 ||
+				rows < 1 ||
+				columns * rows * 3 !== samples.length ||
+				finite(spacing) <= 0 ||
+				!this.world.setAirGrid(columns, rows, finite(origin.x), finite(origin.y), spacing, samples, sound)
+			)
+				throw new RangeError("Invalid air grid dimensions, spacing, velocity or density");
+		} else {
+			const { velocity = { x: 0, y: 0 } } = air;
+			const { density, speedOfSound: sound } = uniformAirProperties(air);
+			this.world.setAir(finite(velocity.x), finite(velocity.y), density, sound);
+		}
+	}
+
+	createForceField(options: ForceFieldOptions): ForceField {
+		return new ForceField(this, options);
+	}
+
+	createTerrain(options?: TerrainOptions): Terrain {
+		return new Terrain(this, options);
 	}
 
 	createBody(options: BodyOptions): Body {

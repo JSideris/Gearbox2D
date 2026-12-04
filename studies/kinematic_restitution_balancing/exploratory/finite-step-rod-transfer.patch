@@ -1,0 +1,814 @@
+diff --git a/cpp/include/distance-joint.h b/cpp/include/distance-joint.h
+index 573ed6f..6ff72d6 100644
+--- a/cpp/include/distance-joint.h
++++ b/cpp/include/distance-joint.h
+@@ -4,6 +4,8 @@
+ #include "hinge-joint.h"
+ #include <memory>
+ 
++struct SolverData;
++
+ class DistanceJoint : public Joint {
+ public:
+     Vec2 localAnchorA;
+@@ -14,6 +16,9 @@ public:
+ 
+     JointType getType() const override { return JointType::DISTANCE; }
+     void preSolve(float dt) override;
++    // Island setup measures every rod before any cached joint impulse is applied.
++    void prepareRod(float dt);
++    void warmStart(SolverData& a, SolverData& b) const;
+     static void preSolveSIMD(DistanceJoint** joints, float dt);
+     void solve() override;
+     void solveFast() override;
+@@ -43,7 +48,6 @@ private:
+     Vec2 rA, rB;
+     float mass;
+     float bias;
+-    float _dt;
+     Vec2 lastNormal;
+     bool hasLastNormal = false;
+ };
+diff --git a/cpp/include/world.h b/cpp/include/world.h
+index 9f93519..e61cf9e 100644
+--- a/cpp/include/world.h
++++ b/cpp/include/world.h
+@@ -227,7 +227,6 @@ private:
+     size_t positionBatchSize = 1;
+ #endif
+     std::vector<SolverData> solverBodies;
+-    std::vector<float> pendulumPeakMechE;
+ private:
+ 
+     std::unordered_set<std::pair<int, int>, PairHash, PairEqual> currentPairs;
+@@ -318,19 +317,6 @@ public:
+     int getPositionIterations() const { return positionIterations; }
+     void setSpeculativeMargin(float margin) { speculativeMargin = std::max(0.0f, margin); }
+     float getSpeculativeMargin() const { return speculativeMargin; }
+-    float getPendulumPeakMechE(int idx) const {
+-        if (idx < 0 || static_cast<size_t>(idx) >= pendulumPeakMechE.size()) {
+-            return 0.0f;
+-        }
+-        return pendulumPeakMechE[idx];
+-    }
+-    void setPendulumPeakMechE(int idx, float energy) {
+-        if (idx < 0 || static_cast<size_t>(idx) >= pendulumPeakMechE.size()) {
+-            return;
+-        }
+-        pendulumPeakMechE[idx] = energy;
+-    }
+-
+     int createBody(int id, emscripten_val options);
+     int createFixture(int bodyId, int fixtureId, emscripten_val options, bool recomputeMass = true);
+     int removeObject(int id);
+diff --git a/cpp/src/solvers/distance-joint.cpp b/cpp/src/solvers/distance-joint.cpp
+index d0f5e23..86d011d 100644
+--- a/cpp/src/solvers/distance-joint.cpp
++++ b/cpp/src/solvers/distance-joint.cpp
+@@ -15,7 +15,6 @@ DistanceJoint::DistanceJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchor
+       rB(),
+       mass(0.0f),
+       bias(0.0f),
+-      _dt(0.0f),
+       lastNormal() {
+     updateConstraintType();
+ }
+@@ -46,7 +45,15 @@ void DistanceJoint::preSolve(float dt) {
+         pointConstraint->preSolve(dt);
+         return;
+     }
+-    _dt = dt;
++    prepareRod(dt);
++    SolverData a = bodyA->getSolverData(), b = bodyB->getSolverData();
++    warmStart(a, b);
++    if (a.im > 0) bodyA->setSolverData(a);
++    if (b.im > 0) bodyB->setSolverData(b);
++}
++
++void DistanceJoint::prepareRod(float dt) {
++    const Vec2 previousA = rA, previousB = rB;
+     rA = localAnchorA.rotate(bodyA->getRotation());
+     rB = localAnchorB.rotate(bodyB->getRotation());
+     Vec2 pA = bodyA->getPosition();
+@@ -54,23 +61,9 @@ void DistanceJoint::preSolve(float dt) {
+     Vec2 d = (pB + rB) - (pA + rA);
+     float dMag = d.magnitude();
+     
+-    Vec2 oldNormal = normal;
+-    bool snapped = false;
+-    if (dMag > 1e-4f) {
+-        normal = d / dMag;
+-        if (hasLastNormal && lastNormal.dot(normal) < 0.9f) {
+-            snapped = true;
+-        }
+-    } else if (!hasLastNormal) {
+-        normal = Vec2(0, 1); 
+-    }
+-    // Else: keep previous normal to avoid singularity at dMag = 0
+-
+-    float dot = 1.0f;
+-    if (hasLastNormal) {
+-        dot = lastNormal.dot(normal);
+-        impulse *= dot;
+-    }
++    if (dMag > 1e-4f) normal = d / dMag;
++    else if (!hasLastNormal) normal = Vec2(0, 1);
++    if (hasLastNormal) impulse *= lastNormal.dot(normal);
+ 
+     float imA = bodyA->getInverseMass(), imB = bodyB->getInverseMass();
+     float iIA = bodyA->getInverseInertia(), iIB = bodyB->getInverseInertia();
+@@ -78,41 +71,44 @@ void DistanceJoint::preSolve(float dt) {
+     float k = imA + imB + iIA * rnA * rnA + iIB * rnB * rnB;
+     mass = (k > 0.0f) ? 1.0f / k : 0.0f;
+ 
++    const float C = dMag - length;
++    float nextBias = BAUMGARTE_FACTOR * C / dt;
++#ifndef GEARBOX_DISABLE_KRB
++    if (bodyA->world.getHasKrb()) {
++        // Zero discrete impulse work requires J(v_new + v_old) = 0.
++        // Remove the velocity increment from this step's external force.
++        const Vec2 forceKick = bodyB->getForceVelocity() - bodyA->getForceVelocity();
++        const Vec2 incoming = (bodyB->getVelocity() - bodyA->getVelocity()) - forceKick;
++        const float wa = bodyA->getAngularVelocity(), wb = bodyB->getAngularVelocity();
++        const float u = incoming.dot(normal) + rnB * wb - rnA * wa;
++        const float previousError = incoming.dot(lastNormal) + previousB.cross(lastNormal) * wb
++                                  - previousA.cross(lastNormal) * wa + bias;
++        // Reflect only admissible motion. A newly applied axial kick into a
++        // stationary rod should be arrested, including on its first frame.
++        nextBias = hasLastNormal ? u - std::clamp(previousError, std::min(0.f, u), std::max(0.f, u)) : 0.f;
++        if (std::abs(C) > PENETRATION_SLOP) {
++            const float excess = C - std::copysign(PENETRATION_SLOP, C);
++            const float repair = BAUMGARTE_FACTOR * excess / dt;
++            const float paid = std::copysign(std::sqrt(std::max(0.f, repair * (repair - 2.f * forceKick.dot(normal)))), C);
++            nextBias = C > 0.f ? std::max(nextBias, paid) : std::min(nextBias, paid);
++        }
++    }
++#endif
++    bias = nextBias;
+     lastNormal = normal;
+     hasLastNormal = true;
++}
+ 
+-    float C = dMag - length;
+-
+-#ifdef GEARBOX_DISABLE_KRB
+-    const bool useKrb = false;
+-#else
+-    const bool useKrb = bodyA->world.getHasKrb();
+-#endif
+-    if (useKrb) {
+-    // Kinematic Restitution Balancing (KRB) for Distance Joint
+-    // Component A: Force Velocity Compensation
+-    float forceVn = (bodyB->getForceVelocity() - bodyA->getForceVelocity()).dot(normal);
+-    
+-    // Attempt-1 bidirectional Component B (frozen for iterate attempt 2).
+-    // Audits joint stretch along rod; does not cover coupled contact+joint PE (§6).
+-    float v_bias_ideal = BAUMGARTE_FACTOR * C / dt;
+-    float expectedDisplacement = v_bias_ideal * dt; 
+-    float accVn = forceVn / dt;
+-    float workTerm = 2.0f * accVn * expectedDisplacement;
+-    
+-    float v_bias_sq = v_bias_ideal * v_bias_ideal;
+-    float adjusted_v_bias_sq = std::max(0.0f, v_bias_sq - workTerm);
+-    float v_bias_actual = std::sqrt(adjusted_v_bias_sq);
+-    bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn;
+-    } else {
+-    bias = BAUMGARTE_FACTOR * C / dt;
++void DistanceJoint::warmStart(SolverData& a, SolverData& b) const {
++    const Vec2 p = normal * impulse;
++    if (a.im > 0.f) {
++        a.v -= p * a.im;
++        a.w -= rA.cross(p) * a.iI;
++    }
++    if (b.im > 0.f) {
++        b.v += p * b.im;
++        b.w += rB.cross(p) * b.iI;
+     }
+-
+-    Vec2 p = normal * impulse;
+-    bodyA->setVelocityInternal(bodyA->getVelocity() - p * imA);
+-    bodyA->setAngularVelocityInternal(bodyA->getAngularVelocity() - rA.cross(p) * iIA);
+-    bodyB->setVelocityInternal(bodyB->getVelocity() + p * imB);
+-    bodyB->setAngularVelocityInternal(bodyB->getAngularVelocity() + rB.cross(p) * iIB);
+ }
+ 
+ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+@@ -134,7 +130,6 @@ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+     for (int i = 0; i < 4; ++i) {
+         idxA[i] = joints[i]->bodyA->worldIndex;
+         idxB[i] = joints[i]->bodyB->worldIndex;
+-        joints[i]->_dt = dt;
+     }
+ 
+     World& world = joints[0]->bodyA->world;
+@@ -218,32 +213,34 @@ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+     V128 C = v128_sub_f32(dMag, length);
+     V128 bias;
+     if (useKrb) {
+-    // KRB Bias calculation
+-    // Component A: Force Velocity Compensation
+-    V128 v_bias_ideal = v128_div_f32(v128_mul_f32(baumgarte_v, C), dt_v);
+-
+-    V128 forceVX_A = gather_body_fdata(idxA, BODY_FDATA_FORCE_VX);
+-    V128 forceVY_A = gather_body_fdata(idxA, BODY_FDATA_FORCE_VY);
+-    V128 forceVX_B = gather_body_fdata(idxB, BODY_FDATA_FORCE_VX);
+-    V128 forceVY_B = gather_body_fdata(idxB, BODY_FDATA_FORCE_VY);
+-
+-    V128 forceVn = v128_dot_f32(v128_sub_f32(forceVX_B, forceVX_A), v128_sub_f32(forceVY_B, forceVY_A), normalX, normalY);
+-
+-    // Attempt-1 bidirectional Component B (frozen for iterate attempt 2).
+-    // Audits joint stretch along rod; does not cover coupled contact+joint PE (§6).
+-    V128 expectedDisplacement = v128_mul_f32(v_bias_ideal, dt_v);
+-    V128 accVn = v128_div_f32(forceVn, dt_v);
+-    V128 workTerm = v128_mul_f32(v128_splat_f32(2.0f), v128_mul_f32(accVn, expectedDisplacement));
+-
+-    V128 v_bias_sq = v128_mul_f32(v_bias_ideal, v_bias_ideal);
+-    
+-    V128 adjusted_v_bias_sq = v128_max_f32(zero_v, v128_sub_f32(v_bias_sq, workTerm));
+-    V128 v_bias_actual = v128_sqrt_f32(adjusted_v_bias_sq);
+-    
+-    V128 v_bias_ideal_gt_zero = v128_gt_f32(v_bias_ideal, zero_v);
+-    V128 v_bias_actual_signed = v128_select(v_bias_ideal_gt_zero, v_bias_actual, v128_neg_f32(v_bias_actual));
+-    
+-    bias = v128_sub_f32(v_bias_actual_signed, forceVn);
++        const V128 forceX = v128_sub_f32(gather_body_fdata(idxB, BODY_FDATA_FORCE_VX), gather_body_fdata(idxA, BODY_FDATA_FORCE_VX));
++        const V128 forceY = v128_sub_f32(gather_body_fdata(idxB, BODY_FDATA_FORCE_VY), gather_body_fdata(idxA, BODY_FDATA_FORCE_VY));
++        const V128 vx = v128_sub_f32(v128_sub_f32(gather_body_fdata(idxB, BODY_FDATA_VX), gather_body_fdata(idxA, BODY_FDATA_VX)), forceX);
++        const V128 vy = v128_sub_f32(v128_sub_f32(gather_body_fdata(idxB, BODY_FDATA_VY), gather_body_fdata(idxA, BODY_FDATA_VY)), forceY);
++        const V128 wa = gather_body_fdata(idxA, BODY_FDATA_RS), wb = gather_body_fdata(idxB, BODY_FDATA_RS);
++        auto normalSpeed = [&](V128 nx, V128 ny, V128 armA, V128 armB) {
++            return v128_sub_f32(v128_add_f32(v128_dot_f32(vx, vy, nx, ny), v128_mul_f32(armB, wb)), v128_mul_f32(armA, wa));
++        };
++        const V128 u = normalSpeed(normalX, normalY, rnA, rnB);
++        auto previousArm = [&](bool sideA) {
++            float arm[4];
++            for (int lane = 0; lane < 4; ++lane) {
++                auto* j = joints[lane];
++                arm[lane] = (sideA ? j->rA : j->rB).cross(j->lastNormal);
++            }
++            return v128_make_f32(arm[0], arm[1], arm[2], arm[3]);
++        };
++        const V128 previousBias = v128_make_f32(joints[0]->bias, joints[1]->bias, joints[2]->bias, joints[3]->bias);
++        const V128 previousError = v128_add_f32(normalSpeed(lastNormalX, lastNormalY, previousArm(true), previousArm(false)), previousBias);
++        const V128 inherited = v128_min_f32(v128_max_f32(previousError, v128_min_f32(zero_v, u)), v128_max_f32(zero_v, u));
++        bias = v128_select(hasLastNormal, v128_sub_f32(u, inherited), zero_v);
++        const V128 slop = v128_splat_f32(PENETRATION_SLOP);
++        const V128 excess = v128_sub_f32(C, v128_min_f32(slop, v128_max_f32(v128_neg_f32(slop), C)));
++        const V128 repair = v128_div_f32(v128_mul_f32(baumgarte_v, excess), dt_v);
++        const V128 kick = v128_dot_f32(forceX, forceY, normalX, normalY);
++        const V128 paid = v128_sqrt_f32(v128_max_f32(zero_v, v128_mul_f32(repair, v128_sub_f32(repair, v128_add_f32(kick, kick)))));
++        bias = v128_select(v128_gt_f32(excess, zero_v), v128_max_f32(bias, paid), bias);
++        bias = v128_select(v128_lt_f32(excess, zero_v), v128_min_f32(bias, v128_neg_f32(paid)), bias);
+     } else {
+     bias = v128_div_f32(v128_mul_f32(baumgarte_v, C), dt_v);
+     }
+diff --git a/cpp/src/world/island/build.cpp b/cpp/src/world/island/build.cpp
+index 9b282b5..67f52ad 100644
+--- a/cpp/src/world/island/build.cpp
++++ b/cpp/src/world/island/build.cpp
+@@ -378,25 +378,6 @@ static void expandSleepingImpactChain(
+     }
+ }
+ 
+-static bool bodyHasOnlyFixedPendulumRods(Body* body) {
+-    if (!body) {
+-        return false;
+-    }
+-    bool hasDistance = false;
+-    for (Joint* joint : body->joints) {
+-        if (joint->getType() != JointType::DISTANCE) {
+-            continue;
+-        }
+-        if (!isPendulumRod(joint)) return false;
+-        hasDistance = true;
+-        Body* other = (joint->bodyA == body) ? joint->bodyB : joint->bodyA;
+-        if (!other || other->type != ObjectType::FIXED_OBJECT) {
+-            return false;
+-        }
+-    }
+-    return hasDistance;
+-}
+-
+ #ifdef GEARBOX_MT
+ // A cut is legal only after the last use of every preceding endpoint, on a
+ // four-row boundary. Each worker then sees exactly the original SIMD groups
+@@ -521,9 +502,15 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+     // 2. Pre-solve all joints globally so they can modify body velocities for warm-starting
+     
+     // 2.1 DistanceJoints
+-    int djCount = distanceJoints.size();
+-    for (int i = 0; i < djCount; ++i) {
+-        distanceJoints[i]->preSolve(dt);
++    bool hasPins = false;
++    for (DistanceJoint* joint : distanceJoints) {
++        if (joint->length == 0.f) hasPins = true;
++        else joint->prepareRod(dt);
++    }
++    if (hasPins) {
++        for (DistanceJoint* joint : distanceJoints) {
++            if (joint->length == 0.f) joint->preSolve(dt);
++        }
+     }
+ 
+     // 2.2 Vectorized SpringJoints
+@@ -573,30 +560,6 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+             solverBodies[i] = bodiesList[i]->getSolverData();
+         }
+     }
+-    if (pendulumPeakMechE.size() < solverBodies.size()) {
+-        pendulumPeakMechE.resize(solverBodies.size(), 0.0f);
+-    }
+-    if (!distanceJoints.empty()) {
+-        for (int i = 0; i < bodyCount; ++i) {
+-            Body* b = bodiesList[i];
+-            if (!b || b->type == ObjectType::FIXED_OBJECT || !bodyHasPendulumRod(b)) {
+-                continue;
+-            }
+-            SolverData& s = solverBodies[i];
+-            if (s.im <= 0.0f) {
+-                continue;
+-            }
+-            float m = 1.0f / s.im;
+-            float ke = 0.5f * m * (s.v.x * s.v.x + s.v.y * s.v.y);
+-            float pe = m * b->world.getGravity().magnitude() * pendulumHeightAboveRest(b);
+-            float e = ke + pe;
+-            int idx = b->worldIndex;
+-            if (idx >= 0 && static_cast<size_t>(idx) < pendulumPeakMechE.size() && e > pendulumPeakMechE[idx]) {
+-                pendulumPeakMechE[idx] = e;
+-            }
+-        }
+-    }
+-
+     // Only contact-chain maps consume pre-PGS velocities. Indices are dense
+     // over live bodies, including shared static endpoints.
+     std::vector<Vec2> prePgsAll(contactConstraints.empty() ? 0 : bodyCount);
+@@ -789,38 +752,9 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+         }
+         lastChainResidual = agg;
+         _applyWorldPendulumPackChainMap(prePgsAll);
+-        if (!distanceJoints.empty()) {
+-            std::unordered_set<Body*> contacted;
+-            for (ContactConstraint& c : contactConstraints) {
+-                if (!c.inIsland || c.depth < 0.0f) {
+-                    continue;
+-                }
+-                if (c.a) {
+-                    contacted.insert(c.a);
+-                }
+-                if (c.b) {
+-                    contacted.insert(c.b);
+-                }
+-            }
+-            int snapped = 0;
+-            for (Body* b : bodiesList) {
+-                if (!b || b->type == ObjectType::FIXED_OBJECT || contacted.count(b) != 0) {
+-                    continue;
+-                }
+-                if (b->worldIndex < 0 || static_cast<size_t>(b->worldIndex) >= solverBodies.size()) {
+-                    continue;
+-                }
+-                if (!bodyHasOnlyFixedPendulumRods(b)) {
+-                    continue;
+-                }
+-                snapPendulumVelocityToTangent(b, solverBodies[b->worldIndex]);
+-                snapped++;
+-            }
+-            lastChainResidual.reprojectedJointCount += snapped;
+-        }
+         // Islands already published their velocities. Only the world contact
+-        // map and pendulum projection can subsequently change solver data.
+-        if (!contactConstraints.empty() || !distanceJoints.empty()) {
++        // map can have changed solver data since then.
++        if (!contactConstraints.empty()) {
+             for (Body* b : bodiesList) {
+                 if (b && b->type != ObjectType::FIXED_OBJECT &&
+                     b->worldIndex >= 0 && static_cast<size_t>(b->worldIndex) < solverBodies.size()) {
+diff --git a/cpp/src/world/island/chain-map.cpp b/cpp/src/world/island/chain-map.cpp
+index 7bc782e..8dcd538 100644
+--- a/cpp/src/world/island/chain-map.cpp
++++ b/cpp/src/world/island/chain-map.cpp
+@@ -540,18 +540,10 @@ bool applyEnergyBoundedIncomingPair(
+         return false;
+     }
+ 
+-    float m0 = 1.0f / s0.im;
+-    float m1 = 1.0f / s1.im;
+-    float keBefore = 0.5f * (m0 * u0 * u0 + m1 * u1 * u1);
+-    float u0n = 0.0f;
+-    float u1n = u0 + u1;
+-    float keAfter = 0.5f * (m0 * u0n * u0n + m1 * u1n * u1n);
+-
+-    if (keAfter > keBefore * (1.0f + 1e-8f) && keAfter > keBefore) {
+-        float mag = std::sqrt(u0 * u0 + u1 * u1);
+-        u1n = std::copysign(mag, u0 + u1);
+-        u0n = 0.0f;
+-    }
++    if (u0 <= u1) return false;
++    const float impulse = 2.f * (u0 - u1) / (s0.im + s1.im);
++    const float u0n = u0 - s0.im * impulse;
++    const float u1n = u1 + s1.im * impulse;
+ 
+     if (!std::isfinite(u0n) || !std::isfinite(u1n)) {
+         return false;
+@@ -566,111 +558,74 @@ bool applyEnergyBoundedIncomingPair(
+     return true;
+ }
+ 
++// For a centered rod on a fixed pivot, the endpoint is on a circle.
++// A conservative kick-drift exchange fixes the magnitude of v - forceKick/2.
++// Intersect the two circles in velocity space. The nearer permissible radius
++// handles an initially inconsistent length without manufacturing extra speed.
++bool mappedRodVelocity(Body* body, Vec2 halfKick, float speedSquared, float direction,
++                       Vec2 pathAxis, float dt, Vec2& result) {
++    if (body->joints.size() != 1) return false;
++    Joint* rod = body->joints.front();
++    const bool atA = rod->bodyA == body;
++    Body* pivot = atA ? rod->bodyB : rod->bodyA;
++    if (!isPendulumRod(rod) || pivot->type != ObjectType::FIXED_OBJECT) return false;
++    if ((atA ? rod->getLocalAnchorA() : rod->getLocalAnchorB()).magnitudeSquared() != 0.f) return false;
++    const Vec2 localPivot = atA ? rod->getLocalAnchorB() : rod->getLocalAnchorA();
++    const Vec2 anchor = pivot->getPosition() + localPivot.rotate(pivot->getRotation());
++    const Vec2 q = body->getPosition() - anchor + halfKick * dt;
++    const double q2 = double(q.x)*q.x + double(q.y)*q.y;
++    if (q2 <= 1e-8) return false;
++    const double length = rod->getLength();
++    const double dot = (length*length - q2 - double(dt)*dt*speedSquared) / (2.0*dt);
++    const double discriminant = q2*speedSquared - dot*dot;
++    if (discriminant <= 0.0) {
++        result = halfKick + q * float(std::copysign(std::sqrt(speedSquared/q2), dot));
++    } else {
++        const Vec2 tangent = q.perp();
++        const float orientation = tangent.dot(pathAxis) < 0.f ? -1.f : 1.f;
++        const double cross = orientation * std::copysign(std::sqrt(discriminant), direction);
++        result = halfKick + q * float(dot/q2) + tangent * float(cross/q2);
++    }
++    return std::isfinite(result.x) && std::isfinite(result.y);
++}
++
+ bool applyEnergyBoundedFarEndPath(
+     std::vector<SolverData>& solverBodies,
+     const std::vector<Vec2>& prePgsV,
+     const std::vector<Body*>& ordered,
+     Vec2 n_chain) {
+-    if (ordered.size() < 3) {
+-        return false;
+-    }
+-
+-    float nMag = n_chain.magnitude();
+-    if (nMag <= kChainResidualEps) {
+-        return false;
+-    }
++    if (ordered.size() < 3) return false;
++    const float nMag = n_chain.magnitude();
++    if (nMag <= kChainResidualEps) return false;
+     n_chain = n_chain / nMag;
+ 
+-    const bool useTangent = allBodiesHavePendulumRods(ordered);
+-    std::vector<SolverData*> bodies;
+-    std::vector<Vec2> axis;
+-    std::vector<Vec2> vPre;
+-    std::vector<float> u;
+-    std::vector<float> uNow;
+-    std::vector<float> mass;
+-    bodies.reserve(ordered.size());
+-    axis.reserve(ordered.size());
+-    vPre.reserve(ordered.size());
+-    u.reserve(ordered.size());
+-    uNow.reserve(ordered.size());
+-    mass.reserve(ordered.size());
+-
+-    float incomingKe = 0.0f;
+-    bool first = true;
+-    for (Body* b : ordered) {
+-        SolverData& s = solverBodies[b->worldIndex];
+-        if (s.im <= 0.0f) {
+-            return false;
+-        }
+-        Vec2 ai = useTangent ? pendulumTangent(b, n_chain) : n_chain;
+-        Vec2 vP = prePgsVelocity(prePgsV, b, s);
+-        float ui = vP.dot(ai);
+-        float uiNow = s.v.dot(ai);
+-        if (!std::isfinite(ui) || !std::isfinite(uiNow) || !std::isfinite(s.v.x) || !std::isfinite(s.v.y)) {
+-            return false;
+-        }
+-        float m = 1.0f / s.im;
+-        if (first) {
+-            incomingKe = 0.5f * m * (vP.x * vP.x + vP.y * vP.y);
+-            if (useTangent) {
+-                float gMag = b->world.getGravity().magnitude();
+-                incomingKe += m * gMag * pendulumHeightAboveRest(b);
+-                float peak = b->world.getPendulumPeakMechE(b->worldIndex);
+-                if (peak > incomingKe) {
+-                    incomingKe = peak;
+-                }
+-            }
+-            first = false;
+-        }
+-        bodies.push_back(&s);
+-        axis.push_back(ai);
+-        vPre.push_back(vP);
+-        u.push_back(ui);
+-        uNow.push_back(uiNow);
+-        mass.push_back(m);
+-    }
+-
+-    const size_t n = ordered.size();
+-    std::vector<float> un(n, 0.0f);
+-    un[0] = 0.0f;
+-    un[n - 1] = u[0];
+-    if (useTangent && incomingKe > 0.0f && mass[n - 1] > 0.0f) {
+-        float sign = (u[0] >= 0.0f) ? 1.0f : -1.0f;
+-        if (std::abs(u[0]) <= kChainResidualEps) {
+-            sign = (axis[n - 1].dot(n_chain) >= 0.0f) ? 1.0f : -1.0f;
+-        }
+-        un[n - 1] = sign * std::sqrt(2.0f * incomingKe / mass[n - 1]);
+-    }
+-
+-    float keMapped = 0.5f * mass[n - 1] * un[n - 1] * un[n - 1];
+-    if (keMapped > incomingKe * (1.0f + 1e-8f) && keMapped > incomingKe) {
+-        un[n - 1] = std::copysign(std::sqrt(2.0f * incomingKe / mass[n - 1]), un[n - 1]);
+-    }
+-
+-    for (size_t i = 0; i < n; ++i) {
+-        if (!std::isfinite(un[i])) {
+-            return false;
+-        }
+-        SolverData& s = *bodies[i];
+-        if (useTangent) {
+-            if (i == n - 1) {
+-                s.v.x = axis[i].x * un[i];
+-                s.v.y = axis[i].y * un[i];
+-            } else {
+-                s.v.x = 0.0f;
+-                s.v.y = 0.0f;
+-            }
+-            s.w = 0.0f;
++    const bool rods = allBodiesHavePendulumRods(ordered);
++    const World& world = ordered.front()->world;
++    const float dt = world.getTimeStep() / world.getVelocitySubSteps();
++    std::vector<Vec2> velocities;
++    velocities.reserve(ordered.size());
++    for (size_t i = 0; i < ordered.size(); ++i) {
++        Body* receiver = ordered[i];
++        Body* source = ordered[(i + 1) % ordered.size()];
++        const SolverData& current = solverBodies[receiver->worldIndex];
++        const SolverData& donor = solverBodies[source->worldIndex];
++        if (current.im <= 0.f || donor.im <= 0.f) return false;
++        const Vec2 incoming = prePgsVelocity(prePgsV, source, donor);
++        Vec2 launch;
++        if (rods) {
++            const Vec2 centered = incoming - source->getForceVelocity() * 0.5f;
++            const float speedSquared = centered.magnitudeSquared() * (current.im / donor.im);
++            const float direction = centered.dot(pendulumTangent(source, n_chain));
++            if (!mappedRodVelocity(receiver, receiver->getForceVelocity() * 0.5f,
++                                   speedSquared, direction, n_chain, dt, launch)) return false;
+         } else {
+-            s.v.x = s.v.x - axis[i].x * uNow[i] + axis[i].x * un[i];
+-            s.v.y = s.v.y - axis[i].y * uNow[i] + axis[i].y * un[i];
++            launch = current.v + n_chain * (incoming.dot(n_chain) - current.v.dot(n_chain));
+         }
++        if (!std::isfinite(launch.x) || !std::isfinite(launch.y)) return false;
++        velocities.push_back(launch);
+     }
+-    if (useTangent) {
+-        for (size_t i = 0; i + 1 < n; ++i) {
+-            ordered[i]->world.setPendulumPeakMechE(ordered[i]->worldIndex, 0.0f);
+-        }
+-        ordered.back()->world.setPendulumPeakMechE(ordered.back()->worldIndex, incomingKe);
++    for (size_t i = 0; i < ordered.size(); ++i) {
++        solverBodies[ordered[i]->worldIndex].v = velocities[i];
+     }
+     return true;
+ }
+@@ -955,19 +910,6 @@ int reprojectDistanceJointsForBodies(
+ }
+ 
+ } // namespace
+-void snapPendulumVelocityToTangent(Body* body, SolverData& s) {
+-    if (!body || s.im <= 0.0f) {
+-        return;
+-    }
+-    Vec2 t = pendulumTangent(body, s.v);
+-    float u = s.v.x * t.x + s.v.y * t.y;
+-    if (!std::isfinite(u)) {
+-        return;
+-    }
+-    s.v.x = t.x * u;
+-    s.v.y = t.y * u;
+-    s.w = 0.0f;
+-}
+ void World::_characterizeIslandChainResidual(Island& island) {
+     island.chainPathCount = 0;
+     island.chainEligibleContactCount = 0;
+diff --git a/cpp/src/world/island/island-internal.h b/cpp/src/world/island/island-internal.h
+index bc2b446..47422c7 100644
+--- a/cpp/src/world/island/island-internal.h
++++ b/cpp/src/world/island/island-internal.h
+@@ -20,7 +20,5 @@ bool islandHasOverlappingContact(const Island& island);
+ bool applyDistanceJointCdotOnly(DistanceJoint* joint, std::vector<SolverData>& solverBodies);
+ bool isPendulumRod(const Joint* joint);
+ bool bodyHasPendulumRod(Body* body);
+-float pendulumHeightAboveRest(Body* body);
+-void snapPendulumVelocityToTangent(Body* body, SolverData& s);
+ 
+ #endif
+diff --git a/cpp/src/world/island/solve.cpp b/cpp/src/world/island/solve.cpp
+index eace8f2..12f8d57 100644
+--- a/cpp/src/world/island/solve.cpp
++++ b/cpp/src/world/island/solve.cpp
+@@ -215,6 +215,9 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
+     for (Joint* j : island.joints) {
+         j->context.a = &getSolverBody(j->bodyA);
+         j->context.b = &getSolverBody(j->bodyB);
++        if (j->getType() == JointType::DISTANCE && j->getLength() != 0.f) {
++            static_cast<DistanceJoint*>(j)->warmStart(getSolverBody(j->bodyA), getSolverBody(j->bodyB));
++        }
+         if (j->getType() == JointType::GEAR) {
+             auto* gear = static_cast<GearJoint*>(j);
+             gear->context.a = &getSolverBody(gear->joint1->bodyA);
+diff --git a/cpp/src/world/world-island.cpp b/cpp/src/world/world-island.cpp
+index 5c34040..a381983 100644
+--- a/cpp/src/world/world-island.cpp
++++ b/cpp/src/world/world-island.cpp
+@@ -33,35 +33,6 @@ bool bodyHasPendulumRod(Body* body) {
+     return false;
+ }
+ 
+-float pendulumHeightAboveRest(Body* body) {
+-    if (!body) {
+-        return 0.0f;
+-    }
+-    Vec2 g = body->world.getGravity();
+-    float gMag = g.magnitude();
+-    if (gMag <= kChainResidualEps) {
+-        return 0.0f;
+-    }
+-    Vec2 gHat = g / gMag;
+-    for (Joint* joint : body->joints) {
+-        if (!isPendulumRod(joint)) {
+-            continue;
+-        }
+-        Body* other = (joint->bodyA == body) ? joint->bodyB : joint->bodyA;
+-        if (!other || other->type != ObjectType::FIXED_OBJECT) {
+-            continue;
+-        }
+-        DistanceJoint* distanceJoint = static_cast<DistanceJoint*>(joint);
+-        Vec2 rod = body->getPosition() - other->getPosition();
+-        float alongG = rod.dot(gHat);
+-        float h = distanceJoint->getLength() - alongG;
+-        if (h < 0.0f) {
+-            h = 0.0f;
+-        }
+-        return h;
+-    }
+-    return 0.0f;
+-}
+ bool applyDistanceJointCdotOnly(DistanceJoint* joint, std::vector<SolverData>& solverBodies) {
+     if (!joint) {
+         return false;
+diff --git a/cpp/tests/chain-residual_tests.cpp b/cpp/tests/chain-residual_tests.cpp
+index fedf41d..a6e6da2 100644
+--- a/cpp/tests/chain-residual_tests.cpp
++++ b/cpp/tests/chain-residual_tests.cpp
+@@ -765,3 +765,46 @@ TEST(ChainResidual, ContactSnapshotStorageScalesWithLiveBodyIndices) {
+     EXPECT_FLOAT_EQ(local[0].x, 3);
+     EXPECT_FLOAT_EQ(local[0].y, -2);
+ }
++
++TEST(ChainResidual, ElasticPairExchangesNormalSpeedsInMovingFrames) {
++    for (float frame : {-3.f, 0.f, 2.f}) {
++        SCOPED_TRACE(frame);
++        World world;
++        world.setGravity(0, 0);
++        world.createBody(1, createCircleOptions(0, 0, 1));
++        world.createBody(2, createCircleOptions(0.99f, 0, 1));
++        Body* a = world.getBody(1);
++        Body* b = world.getBody(2);
++        a->setVelocity(Vec2(frame + 3.f, 0));
++        b->setVelocity(Vec2(frame - 1.f, 0));
++        a->setAngularVelocity(2.f);
++        world.step();
++        EXPECT_NEAR(a->getVelocityX(), frame - 1.f, 1e-5f);
++        EXPECT_NEAR(b->getVelocityX(), frame + 3.f, 1e-5f);
++        EXPECT_FLOAT_EQ(a->getAngularVelocity(), 2.f);
++    }
++}
++
++TEST(ChainResidual, AnElasticTransferCannotSpendAnEarlierReleaseHeight) {
++    World world;
++    world.setGravity(0.f, 9.8f);
++    for (int i = 0; i < 5; ++i) {
++        const float x = i * .804f;
++        world.createBody(100+i, createBoxOptions(x, 0, 0, true));
++        auto bob = createCircleOptions(i == 0 ? -3.f : x, i == 0 ? std::sqrt(7.f) : 4.f, 1.f);
++        bob["radius"] = .4f;
++        world.createBody(200+i, bob);
++        world.createDistanceJoint(300+i, 100+i, 200+i, 0, 0, 0, 0, 4.f);
++    }
++    world.step();
++    Body* driver = world.getBody(200);
++    driver->setX(.01f);
++    driver->setY(4.f);
++    driver->setVelocity(Vec2(1, 0));
++    world.getBody(204)->setAngularVelocity(2.f);
++    world.step();
++    ASSERT_GE(world.getLastChainResidual().appliedPathCount, 1);
++    Body* receiver = world.getBody(204);
++    EXPECT_NEAR(receiver->getVelocityX(), 1.f, .025f);
++    EXPECT_FLOAT_EQ(receiver->getAngularVelocity(), 2.f);
++}
+diff --git a/cpp/tests/distance-joint_tests.cpp b/cpp/tests/distance-joint_tests.cpp
+index 936d852..0944b92 100644
+--- a/cpp/tests/distance-joint_tests.cpp
++++ b/cpp/tests/distance-joint_tests.cpp
+@@ -274,3 +274,41 @@ TEST_F(DistanceJointTest, EditedPinHoldsBothAxesAndAllowsRotation) {
+     world.step();
+     EXPECT_GT(body->getVelocityY(), 0.9f);
+ }
++
++TEST_F(DistanceJointTest, CenteredRodPreservesFreeOrbitAndIndependentSpin) {
++    world.setGravity(0, 0);
++    options["type"] = int(ObjectType::FIXED_OBJECT);
++    world.createBody(1, options);
++    options["type"] = int(ObjectType::DYNAMIC_OBJECT);
++    options["y"] = 2.f;
++    options["canSleep"] = false;
++    options["linearDamping"] = 0.f;
++    options["angularDamping"] = 0.f;
++    world.createBody(2, options);
++    world.createDistanceJoint(10, 1, 2, 0, 0, 0, 0, 2);
++    Body* bob = world.getBody(2);
++    bob->setVelocity(Vec2(4, 0));
++    bob->setAngularVelocity(3.f);
++    for (int step = 0; step < 3600; ++step) {
++        world.step();
++        ASSERT_NEAR(bob->getVelocity().magnitudeSquared(), 16.f, 0.016f);
++        ASSERT_NEAR(bob->getPosition().magnitude(), 2.f, PENETRATION_SLOP);
++        ASSERT_FLOAT_EQ(bob->getAngularVelocity(), 3.f);
++    }
++}
++
++TEST_F(DistanceJointTest, AxialKickDoesNotTurnRigidRodIntoElasticStop) {
++    world.setGravity(0, 0);
++    options["type"] = int(ObjectType::FIXED_OBJECT);
++    world.createBody(1, options);
++    options["type"] = int(ObjectType::DYNAMIC_OBJECT);
++    options["x"] = 2.f;
++    world.createBody(2, options);
++    world.createDistanceJoint(10, 1, 2, 0, 0, 0, 0, 2);
++    world.step();
++    Body* bob = world.getBody(2);
++    bob->setVelocity(Vec2(12, 0));
++    world.step();
++    EXPECT_NEAR(bob->getVelocityX(), 0.f, 1e-4f);
++    EXPECT_NEAR(bob->getX(), 2.f, 1e-4f);
++}
+diff --git a/cpp/tests/joint-simd-parity_tests.cpp b/cpp/tests/joint-simd-parity_tests.cpp
+index 6b3b582..0d2bd3f 100644
+--- a/cpp/tests/joint-simd-parity_tests.cpp
++++ b/cpp/tests/joint-simd-parity_tests.cpp
+@@ -691,3 +691,44 @@ TEST(JointSimdParity, MixedSpringResponsesPrepareTheSameCoefficients) {
+         for (int lane = 0; lane < 4; ++lane) EXPECT_NEAR(a[lane], b[lane], kTol) << "lane " << lane;
+     }
+ }
++
++TEST(JointSimdParity, FourTurningRodsWithOffsetAnchorsAndForceKicks) {
++    for (bool krb : {true, false}) {
++        World reference, packed;
++        DistanceJoint* rows[2][4];
++        for (int lane = 0; lane < 4; ++lane) {
++            for (int side = 0; side < 2; ++side) {
++                World& w = side == 0 ? reference : packed;
++                w.setHasKrb(krb);
++                int a = lane * 2 + 1, b = a + 1;
++                w.createBody(a, makeBoxOptions(0, 0, 1, ObjectType::DYNAMIC_OBJECT));
++                w.createBody(b, makeBoxOptions(2, 0, 1 + lane, ObjectType::DYNAMIC_OBJECT));
++                w.createDistanceJoint(100 + lane, a, b, 0.2f, 0.1f, 0, -0.2f, 1.8f);
++                rows[side][lane] = static_cast<DistanceJoint*>(w.getJoint(100 + lane));
++            }
++        }
++        for (int step = 0; step < 5; ++step) {
++            for (auto& side : rows) for (int lane = 0; lane < 4; ++lane) {
++                auto* row = side[lane];
++                row->bodyB->setX(1.7f + 0.1f * lane);
++                row->bodyB->setY(0.15f * step);
++                row->bodyB->setRotation(0.05f * step);
++                row->bodyB->setVelocity(Vec2(0.3f * (lane - 1), -0.5f));
++                row->bodyB->setAngularVelocity(0.4f);
++                row->bodyB->setForceVelocity(Vec2(0, 0.16f));
++            }
++            for (auto* row : rows[0]) row->preSolve(kDt);
++            DistanceJoint::preSolveSIMD(rows[1], kDt);
++            for (int lane = 0; lane < 4; ++lane) {
++                for (int side = 0; side < 2; ++side) rows[side][lane]->solve();
++                auto* ref = rows[0][lane];
++                auto* simd = rows[1][lane];
++                const Vec2 f = ref->getReactionForce(1.f);
++                const Vec2 g = simd->getReactionForce(1.f);
++                EXPECT_NEAR(f.x, g.x, kTol);
++                EXPECT_NEAR(f.y, g.y, kTol);
++                EXPECT_NEAR(ref->bodyB->getAngularVelocity(), simd->bodyB->getAngularVelocity(), kTol);
++            }
++        }
++    }
++}

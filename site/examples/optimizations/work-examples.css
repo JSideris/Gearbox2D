@@ -1,0 +1,90 @@
+.work-replay {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: clamp(10px, 2vw, 24px);
+	padding: clamp(14px, 4%, 40px);
+	background: #101e29;
+	color: #e0edef;
+	overflow: auto;
+}
+.work-replay header span {
+	color: #9ab6c3;
+	font:
+		0.8rem var(--font-mono),
+		monospace;
+}
+.work-replay h2 {
+	margin: 0.15em 0 0;
+	font-size: clamp(1.3rem, 4vw, 2.2rem);
+}
+.work-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6em 1em;
+}
+.work-controls button,
+.work-controls select {
+	background: #23394a;
+	border: 1px solid #7292a3;
+	color: #ecf4f5;
+	border-radius: 4px;
+	padding: 0.45em 0.6em;
+	cursor: pointer;
+	font: inherit;
+}
+.work-controls label {
+	display: inline-flex;
+	gap: 0.5em;
+	align-items: center;
+}
+.work-controls input {
+	width: clamp(70px, 10vw, 130px);
+	accent-color: #79dfcb;
+}
+.work-replay svg {
+	display: block;
+	flex: 0 1 auto;
+	width: 100%;
+	min-height: 110px;
+	max-height: 45%;
+	touch-action: none;
+	font-family: var(--font-mono), monospace;
+}
+.work-replay output {
+	color: #90eed9;
+	font:
+		600 clamp(0.86rem, 2vw, 1.2rem) var(--font-mono),
+		monospace;
+}
+.work-replay p {
+	margin: 0;
+	line-height: 1.5;
+	color: #c4d4db;
+}
+#content:has(.work-replay) #metrics,
+#content:has(.work-replay) #code-container,
+#content:has(.quarry-work) #metrics {
+	display: none;
+}
+@media (max-height: 540px) {
+	.work-replay {
+		justify-content: flex-start;
+		gap: 7px;
+	}
+}
+
+.wind-shadow a {
+	color: #a9cee5;
+	align-self: flex-start;
+}
+.wind-shadow input:focus-visible,
+.wind-shadow select:focus-visible,
+.wind-shadow button:focus-visible {
+	outline: 2px solid #76e4cf;
+	outline-offset: 3px;
+}

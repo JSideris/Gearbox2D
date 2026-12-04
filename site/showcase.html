@@ -121,15 +121,14 @@
 		<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/languages/javascript.min.js"></script>
 		<script type="module">
 			import gearbox from "gearbox2d";
+			import { agentsExamples } from "./examples/categories/agents-examples.ts";
 			import { generalExamples } from "./examples/categories/general-examples.ts";
+			import { fluidDynamicsExamples } from "./examples/categories/fluid-dynamics-examples.ts";
 			import { constraintsExamples } from "./examples/categories/constraints-examples.ts";
 			import { optimizationExamples } from "./examples/categories/optimization-examples.ts";
 			import { stressTestExamples } from "./examples/categories/stress-test-examples.ts";
-			import { issuesExamples } from "./examples/categories/issues-examples.ts";
 			import { showcaseExamples } from "./examples/categories/showcase-examples.ts";
 			import MarkdownParser from "./utils/markdown.ts";
-
-			const isProduction = !["localhost", "127.0.0.1"].includes(window.location.hostname);
 
 			/**
 			 * We'll add examples here, grouped by category.
@@ -142,9 +141,17 @@
 					examples: showcaseExamples,
 				},
 				{
+					name: "Agents & Navigation",
+					examples: agentsExamples,
+				},
+				{
 					// General
 					name: "General",
 					examples: generalExamples,
+				},
+				{
+					name: "Fluid Dynamics",
+					examples: fluidDynamicsExamples,
 				},
 				{
 					// Constraints
@@ -162,20 +169,14 @@
 					name: "Stress Tests",
 					examples: stressTestExamples,
 				},
-
-				{
-					// Known Issues
-					name: "Known Issues",
-					examples: issuesExamples,
-				},
-			].filter((category) => !isProduction || category.name !== "Known Issues");
+			];
 
 			let generalSetupTemplate = `
 import gearbox from "gearbox2d";
 
 let world;
 {{GLOBAL}}
-gearbox.init().then(()=>{
+gearbox.init({ mode: "st" }).then(()=>{
     world = gearbox.createWorld();
     
     // Optional:
@@ -199,6 +200,7 @@ gearbox.init().then(()=>{
             accumulator -= physicsStep;
         }
         world.interpolationAlpha = accumulator / physicsStep;
+					gearbox.debug.drawFrame();
         requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
@@ -303,8 +305,10 @@ gearbox.init().then(()=>{
 			let avgStepTime = 0;
 
 			// Initialize the physics engine
-			gearbox.init().then(() => {
+			gearbox.init({ mode: "st" }).then(() => {
 				world = gearbox.createWorld();
+				// Keep the canvas clear and overlay draws ordered even after examples restart debug graphics.
+				gearbox.debug.autoAnimate = false;
 				gearbox.debug.enableDebugGraphics(canvas, world);
 
 				let lastTime = performance.now();
@@ -314,13 +318,25 @@ gearbox.init().then(()=>{
 				function animate(now) {
 					let dt = (now - lastTime) / 1000;
 					lastTime = now;
+					if (dt > 0.25 && examplesMap[currentExample]?.example.resetOnTimeSkip) {
+						examplesMap[currentExample].example.init(world);
+						accumulator = 0;
+						dt = 0;
+					}
 					if (dt > 0.25) dt = 0.25;
 					accumulator += dt;
 
 					const startTime = performance.now();
 
+					const active = examplesMap[currentExample]?.example;
+					// A deliberately overloaded benchmark must still yield to input.
+					if (active?.maxCatchUpSteps && accumulator >= (active.maxCatchUpSteps + 1) * physicsStep) {
+						accumulator = active.maxCatchUpSteps * physicsStep + (accumulator % physicsStep);
+					}
 					while (accumulator >= physicsStep) {
+						const beforeStep = active?.onStepMeasured ? performance.now() : 0;
 						world.step();
+						if (active?.onStepMeasured) active.onStepMeasured(performance.now() - beforeStep);
 						if (currentExample && examplesMap[currentExample]) {
 							const exampleObj = examplesMap[currentExample].example;
 							if (exampleObj && typeof exampleObj.onTick === "function") {
@@ -330,6 +346,7 @@ gearbox.init().then(()=>{
 						accumulator -= physicsStep;
 					}
 					world.interpolationAlpha = accumulator / physicsStep;
+					gearbox.debug.drawFrame();
 
 					if (currentExample && examplesMap[currentExample]) {
 						const exampleObj = examplesMap[currentExample].example;
@@ -720,6 +737,7 @@ gearbox.init().then(()=>{
 			// Load example from URL hash
 			function loadExampleFromHash(isInitialLoad = false) {
 				let hash = window.location.hash.substring(1);
+				if (hash === "rocket-drag") hash = "off-center-drag";
 				const wasEmpty = !hash;
 
 				// Default to "sandbox" if no hash specified
@@ -790,12 +808,13 @@ gearbox.init().then(()=>{
 
 			// Function to apply syntax highlighting
 			function applyHighlighting() {
+				if (!hljs) return;
 				const codeElements = document.querySelectorAll("pre");
 				codeElements.forEach((block) => {
 					// Get the raw code text
 					const codeText = block.textContent;
 					// Apply highlighting manually
-					block.innerHTML = hljs?.highlight(codeText, { language: "javascript" }).value;
+					block.innerHTML = hljs.highlight(codeText, { language: "javascript" }).value;
 				});
 			}
 

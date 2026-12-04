@@ -1,3 +1,5 @@
+import { createTrail, touchesTrail } from "./motorcycle-trail.js";
+import { createRideRenderer } from "./motorcycle-art.js";
 import Example from "../engine-wrapper.js";
 import gearbox from "gearbox2d";
 
@@ -8,15 +10,17 @@ let frontWheel = null;
 let rearWheel = null;
 let frontArm = null;
 let rearArm = null;
-let terrainBoxes = [];
+let jumpPending = false;
+let streamTrail;
+let renderRide;
 let keys = {};
 let mouseAnchor = null;
 let dragJoint = null;
 let canvas = null;
 
-const CAT_CHASSIS = 0x0001;
+const CAT_CHASSIS = 0x0004;
 const CAT_WHEEL = 0x0002;
-const CAT_TERRAIN = 0x0004;
+const CAT_TERRAIN = 0x0001;
 
 const screenToWorld = (x, y) => {
 	return {
@@ -77,23 +81,25 @@ export const motorcycleExample = new Example({
 	name: "Motorcycle Trials",
 	key: "motorcycle",
 	description: [
-		"A physically-driven motorcycle featuring multi-joint suspension and a gear-driven powertrain.",
+		"Ride the canyon trail. Build speed on the downslopes and balance the bike in the air. The camera looks ahead in either direction.",
 		"### Controls",
 		"- **D / A**: Throttle / Reverse",
 		"- **W / S**: Lean / Balance",
+		"- **Space**: Jump while either tire touches the trail",
 		"- **R**: Reset Simulation",
 		"### Technical Features",
 		"- **Power Transfer**: Engine-to-wheel torque transfer using `GearJoint` constraints.",
 		"- **Suspension**: A network of `SpringJoint` constraints for authentic front/rear suspension travel.",
-		"- **Procedural Terrain**: Dynamic generation with optimized **Collision Masks** (terrain-terrain collisions are disabled for performance).",
+		"- **Procedural Terrain**: Connected terrain triangles form rolling hills, takeoffs and landings in both directions.",
 	].join("\n\n"),
 	onInit: (world) => {
 		world.clear();
 		gearbox.debug.showAabbs = false;
 		gearbox.debug.showForceVectors = false;
 		nextId = 1;
-		terrainBoxes = [];
+		mouseAnchor = dragJoint = null;
 		keys = {};
+		jumpPending = false;
 
 		const cx = 5;
 		const cy = 5;
@@ -232,49 +238,34 @@ export const motorcycleExample = new Example({
 			anchorB: { x: 0, y: 0 },
 		});
 
-		// --- 2. Initial Terrain ---
-		const startPlatformId = nextId++;
-		const startPlatform = world.createBody({
-			id: startPlatformId,
-			x: cx,
-			y: cy + 2.0,
-			type: gearbox.bodyTypes.FIXED_OBJECT,
-			color: "#444",
-		});
-		startPlatform.createFixture({
-			shape: gearbox.shapes.BOX,
-			width: 20,
-			height: 1.0,
-			categoryBits: CAT_TERRAIN,
-			maskBits: CAT_CHASSIS | CAT_WHEEL,
-		});
-		terrainBoxes.push(startPlatform);
-
-		// Back Hill (Steep incline to prevent backing up)
-		const backHillId = nextId++;
-		world
-			.createBody({
-				id: backHillId,
-				x: -7.72,
-				y: 0.01,
-				r: 1.2, // Very steep (now tilted correctly as \_)
-				type: gearbox.bodyTypes.FIXED_OBJECT,
-				color: "#333",
-			})
-			.createFixture({
-				shape: gearbox.shapes.BOX,
-				width: 15,
-				height: 1.0,
-				categoryBits: CAT_TERRAIN,
-				maskBits: CAT_CHASSIS | CAT_WHEEL,
-			});
+		streamTrail = createTrail(world, nextId++);
+		streamTrail(cx);
+		renderRide = createRideRenderer();
 
 		// Input listeners
-		const onKeyDown = (e) => (keys[e.code] = true);
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.code !== "Space") {
+				keys[e.code] = true;
+				return;
+			}
+			e.preventDefault();
+			if (e.repeat || jumpPending) return;
+			if (![rearWheel, frontWheel].some((wheel) => touchesTrail(wheel.x, wheel.y, wheel.fixtures[0].radius)))
+				return;
+			// Give every part the same upward velocity change so the jump
+			// preserves wheel spin, pitch and suspension motion.
+			const jumpSpeed = 4.5;
+			for (const part of [chassis, engine, rearArm, frontArm, rearWheel, frontWheel]) {
+				part.applyImpulse(0, -part.mass * jumpSpeed);
+			}
+			jumpPending = true;
+		};
 		const onKeyUp = (e) => (keys[e.code] = false);
 
 		// Mouse interaction
 		canvas = document.getElementById("debug-canvas");
+		canvas.parentElement?.classList.add("motorcycle-stage");
+		if (canvas.getContext) gearbox.debug.disableDebugGraphics();
 		const mouseDownHandler = (e) => onMouseDown(e, world);
 		const mouseMoveHandler = (e) => onMouseMove(e);
 		const mouseUpHandler = (e) => onMouseUp(e, world);
@@ -310,6 +301,7 @@ export const motorcycleExample = new Example({
 	onTick: (world, dt) => {
 		if (!chassis) return;
 
+		jumpPending = false;
 		// --- 3. Controls & Engine ---
 		const throttlePower = 25.0;
 		const leanPower = 100.0;
@@ -336,101 +328,11 @@ export const motorcycleExample = new Example({
 			return;
 		}
 
-		// --- 4. Procedural Terrain ---
-		const lastBox = terrainBoxes[terrainBoxes.length - 1];
-		if (lastBox.x < chassis.x + 25) {
-			const width = 6 + Math.random() * 8;
-			const height = 1.2;
-			const angle = (Math.random() - 0.5) * 0.5;
-
-			// Connect top-right of last box to top-left of new box
-			const gap = Math.random() < 0.2 ? 1.5 : 0;
-
-			// Get top-right point of previous box in world space
-			const lastTR = lastBox.localToWorld({
-				x: lastBox.fixtures[0].width / 2,
-				y: -lastBox.fixtures[0].height / 2,
-			});
-
-			// Target position for the top-left point of the new box
-			const targetX = lastTR.x + gap;
-			// Vertical variety only if there is a gap, otherwise they connect exactly
-			let targetY = lastTR.y + (gap > 0 ? (Math.random() - 0.5) * 3 : 0);
-
-			// Clamp targetY to keep the course playable
-			targetY = Math.max(2, Math.min(8, targetY));
-
-			// Calculate center of new box such that its top-left (-w/2, -h/2) is at (targetX, targetY)
-			const cos = Math.cos(angle);
-			const sin = Math.sin(angle);
-			const nextX = targetX + (width / 2) * cos - (height / 2) * sin;
-			const nextY = targetY + (width / 2) * sin + (height / 2) * cos;
-
-			const boxId = nextId++;
-			const box = world.createBody({
-				id: boxId,
-				x: nextX,
-				y: nextY,
-				r: angle,
-				type: gearbox.bodyTypes.FIXED_OBJECT,
-				color: `hsl(${20 + Math.random() * 40}, 30%, ${30 + Math.random() * 20}%)`, // Earthy tones
-			});
-			box.createFixture({
-				shape: gearbox.shapes.BOX,
-				width: width,
-				height: height,
-				categoryBits: CAT_TERRAIN,
-				maskBits: CAT_CHASSIS | CAT_WHEEL,
-			});
-			terrainBoxes.push(box);
-
-			// Limit memory/BVH by removing far away boxes (optional but good practice)
-			if (terrainBoxes.length > 50) {
-				const old = terrainBoxes.shift();
-				world.removeObject(old.id);
-			}
-		}
-
-		gearbox.debug.clearLabels();
-		// Instructions pinned to world at the start
-		if (chassis.x < 15) {
-			gearbox.debug.addLabel({
-				text: "Motorcycle Trials",
-				x: 5,
-				y: 3,
-				fontSize: "28px Arial",
-				color: "#fff",
-				position: "on-top",
-			});
-			gearbox.debug.addLabel({
-				text: "Use D/A to drive and W/S to balance!",
-				x: 5,
-				y: 3.5,
-				fontSize: "16px Arial",
-				color: "#aaa",
-				position: "on-top",
-			});
-		}
+		streamTrail(chassis.x);
 	},
-	onRender: (world) => {
-		if (!chassis) return;
-
-		// Use interpolated positions for the camera to match the rendering of the bodies
-		const alpha = world.interpolationAlpha;
-		const targetX = chassis.x * alpha + chassis.prevX * (1 - alpha);
-		const targetY = chassis.y * alpha + chassis.prevY * (1 - alpha);
-
-		const canvasWidth = gearbox.debug.canvas?.width || 800;
-		const canvasHeight = gearbox.debug.canvas?.height || 600;
-		const zoom = gearbox.debug.zoom;
-
-		const idealOffsetX = canvasWidth / 2 - targetX * 100 * zoom;
-		const idealOffsetY = canvasHeight / 2 - targetY * 100 * zoom;
-
-		// Smoothly move the camera offset.
-		// Note: Using a fixed factor like 0.1 per frame is simple for a quick fix.
-		gearbox.debug.offsetX += (idealOffsetX - gearbox.debug.offsetX) * 0.1;
-		gearbox.debug.offsetY += (idealOffsetY - gearbox.debug.offsetY) * 0.1;
+	onRender(world) {
+		gearbox.debug.syncSize();
+		renderRide(canvas, world.interpolationAlpha, chassis, rearWheel, frontWheel);
 	},
 	onCleanup: (world) => {
 		const listeners = (world as any)._motorcycleListeners;
@@ -454,7 +356,10 @@ export const motorcycleExample = new Example({
 			mouseAnchor = null;
 		}
 
-		// Reset debug offset
+		canvas.parentElement?.classList.remove("motorcycle-stage");
+		if (canvas?.getContext) gearbox.debug.enableDebugGraphics(canvas, world);
+		streamTrail = renderRide = null;
+		gearbox.debug.zoom = 1;
 		gearbox.debug.offsetX = 0;
 		gearbox.debug.offsetY = 0;
 	},

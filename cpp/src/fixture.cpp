@@ -67,40 +67,14 @@ Fixture::Fixture(World& world, int id, int worldIndex, Body* body, emscripten_va
     world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_DENSITY)] = density;
 
     // Vertex data for shapes that act as polygons in narrow phase
-    int vCount = 0;
     std::vector<Vec2> localVertices;
 
     if (shape == ObjectShape::POLYGON && !options["vertices"].isUndefined()) {
-        emscripten_val vertices = options["vertices"];
-        vCount = vertices["length"].as<int>();
-        vCount = std::min(vCount, MAX_POLYGON_VERTICES);
-        
-        for (int i = 0; i < vCount; ++i) {
-            localVertices.push_back(Vec2(vertices[i]["x"].as<float>(), vertices[i]["y"].as<float>()));
-        }
-
-        // Check winding order (should be CCW)
-        float area = 0.0f;
-        for (int i = 0; i < vCount; ++i) {
-            Vec2 p1 = localVertices[i];
-            Vec2 p2 = localVertices[(i + 1) % vCount];
-            area += p1.cross(p2);
-        }
-        
-        if (area < 0) {
-            std::reverse(localVertices.begin(), localVertices.end());
-        }
-
-        float maxPolyExtentSq = 0.0f;
-        for (int i = 0; i < vCount; ++i) {
-            maxPolyExtentSq = std::max(maxPolyExtentSq, localVertices[i].x * localVertices[i].x + localVertices[i].y * localVertices[i].y);
-        }
-        maxExtent = std::sqrt(maxPolyExtentSq);
-        world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_MAX_EXTENT)] = maxExtent;
+        setPolygonGeometry(options);
+        return;
     } else if (shape == ObjectShape::BOX || shape == ObjectShape::AABB) {
         float hw = valW / 2.0f;
         float hh = valH / 2.0f;
-        vCount = 4;
         localVertices.push_back(Vec2(-hw, -hh));
         localVertices.push_back(Vec2( hw, -hh));
         localVertices.push_back(Vec2( hw,  hh));
@@ -110,13 +84,64 @@ Fixture::Fixture(World& world, int id, int worldIndex, Body* body, emscripten_va
         float h = valH;
         float hw = r;
         float hh = h / 2.0f;
-        vCount = 4;
         localVertices.push_back(Vec2(-hw, -hh));
         localVertices.push_back(Vec2( hw, -hh));
         localVertices.push_back(Vec2( hw,  hh));
         localVertices.push_back(Vec2(-hw,  hh));
     }
 
+    storeVertices(localVertices);
+}
+
+void Fixture::setPolygonGeometry(emscripten_val options) {
+    auto faces = options["exteriorFaces"];
+    if (!faces.isUndefined()) {
+        if (!terrainFaces) terrainFaces = std::make_unique<TerrainFaces>();
+        terrainFaces->clear();
+        for (int i=0; i<faces["length"].as<int>(); ++i) {
+            std::array<Vec2,4> face;
+            for (int j=0; j<4; ++j) {
+                auto point=faces[i][j];
+                face[j]=Vec2(point["x"].as<float>(),point["y"].as<float>());
+            }
+            terrainFaces->push_back(face);
+        }
+    } else {
+        terrainFaces.reset();
+    }
+    std::vector<Vec2> localVertices;
+    emscripten_val vertices = options["vertices"];
+    int vCount = vertices["length"].as<int>();
+    vCount = std::min(vCount, MAX_POLYGON_VERTICES);
+
+    for (int i = 0; i < vCount; ++i) {
+        localVertices.push_back(Vec2(vertices[i]["x"].as<float>(), vertices[i]["y"].as<float>()));
+    }
+
+    // Check winding order (should be CCW)
+    float area = 0.0f;
+    for (int i = 0; i < vCount; ++i) {
+        Vec2 p1 = localVertices[i];
+        Vec2 p2 = localVertices[(i + 1) % vCount];
+        area += p1.cross(p2);
+    }
+
+    if (area < 0) {
+        std::reverse(localVertices.begin(), localVertices.end());
+    }
+
+    float maxPolyExtentSq = 0.0f;
+    for (int i = 0; i < vCount; ++i) {
+        maxPolyExtentSq = std::max(maxPolyExtentSq, localVertices[i].x * localVertices[i].x + localVertices[i].y * localVertices[i].y);
+    }
+    const float maxExtent = std::sqrt(maxPolyExtentSq);
+    world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_MAX_EXTENT)] = maxExtent;
+    storeVertices(localVertices);
+    world.invalidateAerodynamicGeometry(body->id);
+}
+
+void Fixture::storeVertices(const std::vector<Vec2>& localVertices) {
+    const int vCount = localVertices.size();
     if (vCount > 0) {
         world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(worldIndex, FIXTURE_FDATA_VERTEX_COUNT)] = (float)vCount;
         for (int i = 0; i < MAX_POLYGON_VERTICES; ++i) {
@@ -166,6 +191,7 @@ void Fixture::setSensor(bool isSensor) {
     } else {
         world.liveFixtureIntData[idx] &= ~FIXTURE_FLAG_IS_SENSOR;
     }
+    world.fixtureGeometryChanged(body->id);
     if (bvhNode) {
         CollisionProperties props = bvhNode->properties;
         props.systemCategory = getSystemCategory();

@@ -289,3 +289,27 @@ TEST(SpatialQueryTest, RayHandCases) {
     ASSERT_EQ(world.raycast(10, 0, 30, 0), 1);
     EXPECT_EQ(world.getRayHits()[0], 0.0f);
 }
+
+TEST(SpatialQuery, FixtureSyncObservesRawOffsetEditsInTheLastPartialBatch) {
+    World world;
+    world.setGravity(0, 0);
+    for (int i = 0; i < 5; ++i) {
+        emscripten_val circle;
+        circle["shape"] = (int)ObjectShape::CIRCLE;
+        circle["radius"] = 1.0f;
+        circle["x"] = 10.0f * i;
+        circle["fixtureId"] = i + 1;
+        circle["canSleep"] = false;
+        world.createBody(i + 1, circle);
+    }
+    world.step();
+    Fixture* tail = world.getFixtureAtIndex(4);
+    ASSERT_NE(tail, nullptr);
+    for (float offset : {20.0f, -15.0f, 0.0f}) {
+        world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(4, FIXTURE_FDATA_LOCAL_X)] = offset;
+        world.step();
+        const float center = 40.0f + offset;
+        EXPECT_LE(tail->aabb.min.x, center - 1.0f);
+        EXPECT_GE(tail->aabb.max.x, center + 1.0f);
+    }
+}

@@ -10,10 +10,11 @@
 //    tolerance (same cost within 1e-9 relative) and is reported;
 //  - per-request detour discs == JS push / findPath / pop;
 //  - findPaths in small budgets (carried over across calls) == the one-shot answers.
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import gearbox, { NAV_MODE } from "../dist/js/gearbox.js";
+import gearbox, { NAV_MODE, NAV_STATUS } from "../dist/js/gearbox.js";
 import { loadReference } from "./nav-reference/load.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +38,64 @@ const samePath = (a, b) => {
 };
 const asJs = (r) => (r.status === 1 ? { points: r.points, length: r.length } : null);
 const fmt = (p) => (p ? `${p.points.length} pts, len ${p.length}` : "null");
+
+// Terrain is a native extension. Exercise the real WASM bridge independently of JS parity.
+{
+	const world = gearbox.createWorld();
+	const nav = world.createNav({ minX: 0, minY: 0, maxX: 9, maxY: 9 });
+	const weights = new Float64Array(nav.cols * nav.rows).fill(12);
+	weights.fill(1, 10, 17);
+	for (let row = 2; row <= 5; row++) {
+		weights[row * nav.cols + 1] = 1;
+		weights[row * nav.cols + 7] = 1;
+	}
+	const start = { x: 1.5, y: 5.5 }, goal = { x: 7.5, y: 5.5 };
+	nav.setTerrainWeights(weights);
+	weights.fill(1);
+	const road = nav.findPath(start, goal);
+	assert.equal(road.status, NAV_STATUS.PATH);
+	assert.ok(road.length > 6 && road.points.some(p => p.y <= 2.5));
+
+	nav.request(1, start, goal);
+	assert.deepEqual(nav.findPaths(2), []);
+	nav.setTerrainWeights(weights);
+	const [direct] = nav.findPaths(Infinity);
+	assert.equal(direct.status, NAV_STATUS.PATH);
+	assert.deepEqual(direct.points, [goal]);
+	assert.equal(direct.length, 6);
+	world.destroy();
+}
+
+// Repaint only terrain through the public bridge, including a request already in flight.
+{
+	const world = gearbox.createWorld();
+	const nav = world.createNav({ minX: 0, minY: 0, maxX: 24, maxY: 8 }, { blockEdges: false });
+	const from = { x: 1.5, y: 3.5 }, to = { x: 22.5, y: 3.5 };
+	nav.buildHierarchy({ cluster: 8 });
+	function paint(sign) {
+		const weights = new Float64Array(nav.cols * nav.rows).fill(32);
+		for (let x = 1; x <= 22; x++) {
+			const row = 3 + sign * Math.min(2, x - 1, 22 - x, Math.abs(12 - x));
+			weights[row * nav.cols + x] = 1;
+		}
+		nav.setTerrainWeights(weights);
+	}
+	for (const mode of [NAV_MODE.HPA, NAV_MODE.HPA_CORRIDOR]) {
+		paint(1);
+		const road = nav.findPath(from, to, { mode });
+		assert.equal(road.status, NAV_STATUS.PATH);
+		assert.ok(road.points.some(p => p.y === 5.5));
+		assert.ok(Math.abs(nav.findPath(to, from, { mode }).length - road.length) < 1e-10);
+		nav.request(1, from, to, { mode });
+		assert.deepEqual(nav.findPaths(3), []);
+		paint(-1);
+		const [edited] = nav.findPaths(Infinity);
+		assert.equal(edited.status, NAV_STATUS.PATH);
+		assert.ok(edited.points.some(p => p.y === 1.5));
+		assert.deepEqual(edited.points, nav.findPath(from, to, { mode }).points);
+	}
+	world.destroy();
+}
 
 const configs = [
 	{ cell: 1, clearance: 2, opts: { rasterize: "centers", atGoal: "empty", nearestFreeOutside: "point", astarTies: "heap" }, cluster: 16 }, // saucers

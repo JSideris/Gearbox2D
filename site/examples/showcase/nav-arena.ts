@@ -389,7 +389,70 @@ function pathBlocked(bot: Bot): boolean {
 	return false;
 }
 
-function setupDom() {
+const doorCenter = { x: W / 2, y: H / 2 };
+const doorWidth = 1.1;
+const doorThickness = 1;
+
+type Passage = {
+	yielding: boolean;
+	queue: Bot[];
+	owner?: Bot;
+};
+let passage: Passage | undefined;
+
+export function startDoorwayTrial(world: World, yielding = true) {
+	navArenaExample.cleanup(world);
+	passage = { yielding, queue: [] };
+	navArenaExample.init(world);
+}
+
+// A shove can invalidate the straight segment that was clear when the path was smoothed.
+function missesOpening(from: Vec, to: Vec) {
+	const reach = doorThickness / 2 + BOT_R;
+	const dx = to.x - from.x;
+	if (Math.abs(dx) < 1e-6) return false;
+	const a = (doorCenter.x - reach - from.x) / dx;
+	const b = (doorCenter.x + reach - from.x) / dx;
+	const enter = Math.max(0, Math.min(a, b));
+	const leave = Math.min(1, Math.max(a, b));
+	if (enter > leave) return false;
+	const dy = to.y - from.y;
+	return (
+		Math.max(Math.abs(from.y + dy * enter - doorCenter.y), Math.abs(from.y + dy * leave - doorCenter.y)) >
+		doorWidth / 2 - BOT_R
+	);
+}
+
+// Admit in approach order and hold the reservation until the whole body has exited.
+function updatePassage(p: Passage) {
+	if (p.owner && (p.owner.body.x - 16) * Math.sign(p.owner.goal.x - 16) > 1.05) p.owner = undefined;
+	const approaching = S.bots.filter(
+		(b) =>
+			!b.arrivals &&
+			b !== p.owner &&
+			!p.queue.includes(b) &&
+			(16 - b.body.x) * Math.sign(b.goal.x - 16) > 0 &&
+			Math.abs(b.body.x - 16) <= 3,
+	);
+	approaching.sort((a, b) => Math.abs(a.body.x - 16) - Math.abs(b.body.x - 16));
+	p.queue.push(...approaching);
+	p.owner ??= p.queue.shift();
+}
+
+function passageTarget(p: Passage, bot: Bot): Vec | undefined {
+	const direction = Math.sign(bot.goal.x - 16);
+	if (bot === p.owner) {
+		// Recover the centerline from the waiting pocket before entering the narrow opening.
+		const toDoor = (16 - bot.body.x) * direction;
+		return { x: 16 + direction * (toDoor > 1 && Math.abs(bot.body.y - 10) > 0.16 ? -1 : 1.3), y: 10 };
+	}
+	const index = p.queue.indexOf(bot);
+	if (index < 0) return;
+	const ahead = p.queue.slice(0, index).filter((other) => Math.sign(other.goal.x - 16) === direction).length;
+	return { x: 16 - direction * (1.6 + ahead * 0.82), y: 10 + direction * 1.25 };
+}
+
+function setupDom(world: World) {
 	if (typeof document === "undefined") return;
 	const container = document.getElementById("canvas-container");
 	if (!container) return;
@@ -414,7 +477,7 @@ function setupDom() {
 		["grid", "Grid"],
 		["clusters", "Clusters"],
 	];
-	for (const [key, label] of toggles) {
+	for (const [key, label] of passage ? [] : toggles) {
 		const b = document.createElement("button");
 		const paint = () => {
 			b.style.cssText =
@@ -430,6 +493,21 @@ function setupDom() {
 		});
 		row.appendChild(b);
 	}
+	if (passage) {
+		const yielding = passage.yielding;
+		for (const enabled of [true, false]) {
+			const button = document.createElement("button");
+			button.textContent = enabled ? "Yield on" : "Yield off";
+			button.setAttribute("aria-pressed", String(yielding === enabled));
+			button.disabled = yielding === enabled;
+			button.onclick = () => startDoorwayTrial(world, enabled);
+			row.appendChild(button);
+		}
+		const reset = document.createElement("button");
+		reset.textContent = "Reset trial";
+		reset.onclick = () => startDoorwayTrial(world, yielding);
+		row.appendChild(reset);
+	}
 	hud.appendChild(row);
 	container.appendChild(hud);
 	S.dom = { overlay, hud, stats };
@@ -437,6 +515,10 @@ function setupDom() {
 
 function updateHud() {
 	if (!S.dom) return;
+	if (passage) {
+		S.dom.stats.textContent = `${S.totalArrivals}/${S.bots.length} at goal`;
+		return;
+	}
 	const nav = S.nav;
 	const h = nav ? nav.hierarchyStats : { nodes: 0, edges: 0 };
 	const gates = S.gates.map((g) => (g.open ? "open" : "shut")).join(" / ");
@@ -496,7 +578,7 @@ function drawOverlay() {
 	const nav = S.nav;
 	const t = performance.now() / 1000;
 
-	if (S.view.grid) {
+	if (!passage && S.view.grid) {
 		ctx.imageSmoothingEnabled = false;
 		ctx.drawImage(cellBitmap(nav), nav.bounds.minX, nav.bounds.minY, nav.cols * nav.cell, nav.rows * nav.cell);
 		// moving obstacles as the planner sees them (crate disc + clearance)
@@ -510,7 +592,7 @@ function drawOverlay() {
 		}
 		ctx.setLineDash([]);
 	}
-	if (S.view.clusters) {
+	if (!passage && S.view.clusters) {
 		const step = CLUSTER * nav.cell;
 		ctx.strokeStyle = "rgba(167,139,250,0.45)";
 		ctx.lineWidth = 1.5 * px;
@@ -564,7 +646,7 @@ function drawOverlay() {
 	for (const bot of S.bots) {
 		const b = bot.body;
 		// planned path, faint
-		if (S.view.paths && bot.path.length) {
+		if ((passage || S.view.paths) && bot.path.length) {
 			ctx.strokeStyle = bot.color;
 			ctx.globalAlpha = 0.38;
 			ctx.lineWidth = 2 * px;
@@ -610,6 +692,32 @@ function drawOverlay() {
 			ctx.beginPath();
 			ctx.arc(b.x, b.y, BOT_R + 0.08, t * 6, t * 6 + Math.PI);
 			ctx.stroke();
+		}
+	}
+	if (passage && !passage.yielding) {
+		// Mark touching circles in the approach. Include the solver's small resting gap.
+		let labelAt: Vec | undefined;
+		for (let i = 0; i < S.bots.length; i++) {
+			const a = S.bots[i].body;
+			for (let j = i + 1; j < S.bots.length; j++) {
+				const b = S.bots[j].body;
+				if (Math.hypot(b.x - a.x, b.y - a.y) > 2 * BOT_R + 0.015) continue;
+				const x = (a.x + b.x) / 2,
+					y = (a.y + b.y) / 2;
+				if (Math.abs(x - 16) > 2.5) continue;
+				ctx.strokeStyle = "#ffb657";
+				ctx.lineWidth = 3 * px;
+				ctx.beginPath();
+				ctx.arc(x, y, 0.19 + 0.04 * Math.sin(6 * t), 0, 2 * Math.PI);
+				ctx.stroke();
+				if (!labelAt || Math.abs(x - 16) < Math.abs(labelAt.x - 16)) labelAt = { x, y };
+			}
+		}
+		if (labelAt) {
+			ctx.fillStyle = "#ffcf87";
+			ctx.font = `bold ${Math.max(15 * px, 0.35)}px sans-serif`;
+			ctx.textAlign = "center";
+			ctx.fillText("Agent contact", labelAt.x, labelAt.y - 0.72);
 		}
 	}
 }
@@ -658,13 +766,18 @@ export const navArenaExample = new Example({
 		);
 		nav.track(CAT_WALL | CAT_GATE);
 		S.nav = nav;
-		buildArena(world);
+		if (passage) {
+			// The 1.10-unit gap admits one 0.60-unit-diameter bot at a time.
+			const height = (H - doorWidth) / 2;
+			addWall(world, doorCenter.x, height / 2, doorThickness, height);
+			addWall(world, doorCenter.x, H - height / 2, doorThickness, height);
+		} else buildArena(world);
 		nav.syncStatic(); // rasterise the tracked bodies now (findPaths would do it on the first call)
 		nav.buildHierarchy({ cluster: CLUSTER });
-		S.free = freeComponent(nav);
+		S.free = passage ? [] : freeComponent(nav);
 
 		// 2. Crates: dynamic boxes that drift around; the planner gets them as moving discs.
-		for (let k = 0; k < 8; k++) {
+		for (let k = 0; k < (passage ? 0 : 8); k++) {
 			const p = randomFreePoint(nav);
 			const body = world.createBody({
 				x: p.x,
@@ -686,14 +799,20 @@ export const navArenaExample = new Example({
 		}
 
 		// 3. Bots.
-		for (let k = 0; k < 12; k++) {
-			let p = randomFreePoint(nav);
-			for (
-				let tries = 0;
-				tries < 40 && S.bots.some((b) => Math.hypot(b.body.x - p.x, b.body.y - p.y) < 1.2);
-				tries++
-			)
+		for (let k = 0; k < (passage ? 6 : 12); k++) {
+			const side = k % 2 === 0 ? -1 : 1;
+			const rank = Math.floor(k / 2);
+			let p: Vec;
+			if (passage) p = { x: 16 + side * (4 + rank * 1.3 + (k % 2) * 0.15), y: 10 };
+			else {
 				p = randomFreePoint(nav);
+				for (
+					let tries = 0;
+					tries < 40 && S.bots.some((b) => Math.hypot(b.body.x - p.x, b.body.y - p.y) < 1.2);
+					tries++
+				)
+					p = randomFreePoint(nav);
+			}
 			const color = BOT_COLORS[k % BOT_COLORS.length];
 			const body = world.createBody({
 				x: p.x,
@@ -727,16 +846,20 @@ export const navArenaExample = new Example({
 				heading: 0,
 			};
 			S.bots.push(bot);
-			newGoal(nav, bot);
+			if (passage) {
+				bot.goal = { x: 16 - side * (8 - rank * 1.3), y: 10 };
+				requestPath(nav, bot);
+			} else newGoal(nav, bot);
 		}
 
 		// Fit the whole arena in the view.
 		const canvas = gearbox.debug.canvas;
 		if (canvas) {
-			gearbox.debug.zoom = Math.min(canvas.width / (W * 100), canvas.height / (H * 100)) * 0.96;
+			gearbox.debug.zoom =
+				Math.min(canvas.width / (W * 100), canvas.height / (H * 100)) * (passage ? 1.42 : 0.96);
 			gearbox.debug.centerCamera(W / 2, H / 2);
 		}
-		setupDom();
+		setupDom(world);
 		updateHud();
 	},
 	onTick: (world, dt) => {
@@ -788,9 +911,11 @@ export const navArenaExample = new Example({
 			{ mask: CAT_BOT | CAT_CRATE },
 		);
 
+		if (passage?.yielding) updatePassage(passage);
 		for (let i = 0; i < S.bots.length; i++) {
 			const bot = S.bots[i];
 			const b = bot.body;
+			if (passage && bot.arrivals) continue;
 			bot.sinceReplan += dt;
 			bot.sinceArrival += dt;
 
@@ -799,8 +924,13 @@ export const navArenaExample = new Example({
 			if (toGoal < 0.35) {
 				bot.arrivals++;
 				S.totalArrivals++;
+				if (passage) {
+					b.vx = b.vy = 0;
+					bot.path = [];
+					continue;
+				}
 				newGoal(nav, bot);
-			} else if (!bot.waiting) {
+			} else if (!passage && !bot.waiting) {
 				if (bot.sinceReplan > bot.replanEvery) requestPath(nav, bot);
 				else if ((S.tick + i) % 4 === 0 && bot.sinceReplan > 0.25 && pathBlocked(bot)) requestPath(nav, bot);
 				else if (gateMoved) requestPath(nav, bot);
@@ -816,6 +946,7 @@ export const navArenaExample = new Example({
 					bot.idx++;
 				}
 				const p = bot.path[Math.min(bot.idx, bot.path.length - 1)];
+				if (passage && !bot.waiting && bot.sinceReplan > 0.15 && missesOpening(b, p)) requestPath(nav, bot);
 				const dx = p.x - b.x,
 					dy = p.y - b.y,
 					d = Math.hypot(dx, dy);
@@ -829,7 +960,7 @@ export const navArenaExample = new Example({
 					bot.bestDist = d;
 					bot.sinceProgress = 0;
 				} else bot.sinceProgress += dt;
-				if (bot.sinceProgress > 1.5 && !bot.waiting) {
+				if (!passage && bot.sinceProgress > 1.5 && !bot.waiting) {
 					bot.sinceProgress = 0;
 					bot.bestDist = Infinity;
 					if (toGoal < 1.2) {
@@ -840,6 +971,15 @@ export const navArenaExample = new Example({
 					} else if (++bot.stuckCount >= 3) newGoal(nav, bot);
 					else requestPath(nav, bot);
 				}
+			}
+
+			const target = passage?.yielding ? passageTarget(passage, bot) : undefined;
+			if (target) {
+				const dx = target.x - b.x,
+					dy = target.y - b.y;
+				const gain = Math.min(5, BOT_SPEED / Math.max(0.001, Math.hypot(dx, dy)));
+				desX = dx * gain;
+				desY = dy * gain;
 			}
 
 			// avoid other bots and crates: steer away from where each neighbour will be at closest approach
@@ -910,7 +1050,7 @@ export const navArenaExample = new Example({
 				bot.sinceProgress = 0;
 			} else {
 				S.totalNoPath++;
-				newGoal(nav, bot); // goal walled in by a crate or a gate: pick another
+				if (!passage) newGoal(nav, bot); // goal walled in by a crate or a gate: pick another
 			}
 		}
 
@@ -925,10 +1065,22 @@ export const navArenaExample = new Example({
 		drawOverlay();
 	},
 	onCleanup: () => {
+		passage = undefined;
 		S.nav?.destroy();
 		S.nav = null;
 		S.dom?.overlay.remove();
 		S.dom?.hud.remove();
 		S.dom = null;
 	},
+});
+
+export const doorTrialsExample = new Example({
+	name: "Door Trials",
+	key: "door-trials",
+	description:
+		"Three agents approach a single-file doorway from each side. With **Yield on**, the first arrival takes the opening while the others wait to one side. Choose **Yield off** to watch both queues compete for the same space. Amber rings mark touching agents near the doorway. **Reset trial** replays the selected setting.",
+	onInit: (world) => startDoorwayTrial(world),
+	onTick: navArenaExample.onTick,
+	onRender: navArenaExample.onRender,
+	onCleanup: navArenaExample.onCleanup,
 });

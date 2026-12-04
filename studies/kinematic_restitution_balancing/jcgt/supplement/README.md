@@ -25,6 +25,10 @@ Dataset B is a translational whole-engine meter (not an in-engine KRB ablation);
 Gearbox2D rows are native offline recapture, Box2D-WASM / p2.js / Matter.js
 remain unmodified WASM traces.
 
+## Cradle operator audit
+
+The historical figures use the evaluation tag below. A later replay on engine revision `71b66a7` is documented in `notes/cradle-operator-audit.md`. Its event trace and reduced results are in `data/current-cradle/`. To reproduce the audit, copy `exploratory/current-cradle/`, `log-energy.cpp`, `log-rod-energy.cpp` and `browser-finite-step.js` from this archive into the matching paths under `studies/kinematic_restitution_balancing/` in that engine checkout. Follow the command and prerequisites in the audit note.
+
 ## Redraw figures
 
 Needs Python 3 with matplotlib. From this directory:

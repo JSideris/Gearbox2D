@@ -6,6 +6,16 @@
 #include <cmath>
 
 void World::_doIntegrateVelocitiesSIMD(float dt) {
+    if (aeroBodies.empty()) {
+        integrateVelocityLanes<false>(dt);
+    } else {
+        applyAerodynamics(dt);
+        integrateVelocityLanes<true>(dt);
+    }
+}
+
+template<bool HasAerodynamics>
+void World::integrateVelocityLanes(float dt) {
     int bodyCount = (int)bodiesList.size();
     if (bodyCount == 0) return;
 
@@ -58,6 +68,13 @@ void World::_doIntegrateVelocitiesSIMD(float dt) {
 
         v128_masked_store_f32(&fdata[GET_BODY_FDATA_INDEX(i, BODY_FDATA_FORCE_VX)], laneMask, v128_select(validMask, forceVX, zero_v));
         v128_masked_store_f32(&fdata[GET_BODY_FDATA_INDEX(i, BODY_FDATA_FORCE_VY)], laneMask, v128_select(validMask, forceVY, zero_v));
+
+        // Enrolled bodies use the aerodynamic load already included in forceVX/Y.
+        // The ordinary kernel compiles without the mask or a per-lane test.
+        if constexpr (HasAerodynamics) {
+            V128 aeroMask = v128_ne_i32(v128_and(flags, v128_splat_i32(HAS_AERODYNAMICS)), v128_splat_i32(0));
+            damping = v128_select(aeroMask, zero_v, damping);
+        }
 
         // 4. Apply damping
         totalFX = v128_sub_f32(totalFX, v128_mul_f32(vx, damping));
@@ -185,7 +202,38 @@ void World::_doIntegratePositionsSIMD(float dt) {
     }
 }
 
+// The fixture layout is immutable during a native step. Re-read the live
+// columns on entry because callers can edit them between steps.
+bool World::_hasOnlyCenteredRoundFixtures() const {
+    const int count = static_cast<int>(fixturesList.size());
+    const auto* floats = liveFixtureFloatData.data();
+    const auto* ints = liveFixtureIntData.data();
+    const auto zero = v128_splat_f32(0.0f);
+    for (int i = 0; i < count; i += SIMD_LANE_COUNT) {
+        const auto shape = v128_load_f32(&ints[GET_FIXTURE_IDATA_INDEX(i, FIXTURE_IDATA_SHAPE)]);
+        const auto round = v128_or(v128_eq_i32(shape, v128_splat_i32((int)ObjectShape::CIRCLE)),
+                                   v128_eq_i32(shape, v128_splat_i32((int)ObjectShape::POINT)));
+        const auto x = v128_load_f32(&floats[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_X)]);
+        const auto y = v128_load_f32(&floats[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_Y)]);
+        const auto vertices = v128_load_f32(&floats[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_COUNT)]);
+        const auto valid = v128_and(round, v128_and(v128_eq_f32(vertices, zero),
+            v128_and(v128_eq_f32(x, zero), v128_eq_f32(y, zero))));
+        if (v128_any_true(v128_andnot(v128_first_n(count - i), valid))) return false;
+    }
+    return count > 0;
+}
+
 void World::_syncFixturesSIMD(float dt) {
+    _syncFixtureLayoutSIMD<false>(dt);
+}
+
+void World::_syncFixturesSIMD(float dt, bool centeredRound) {
+    if (centeredRound) _syncFixtureLayoutSIMD<true>(dt);
+    else _syncFixtureLayoutSIMD<false>(dt);
+}
+
+template<bool centeredRound>
+void World::_syncFixtureLayoutSIMD(float dt) {
     int fixtureCount = (int)fixturesList.size();
     if (fixtureCount == 0) return;
 
@@ -249,95 +297,105 @@ void World::_syncFixturesSIMD(float dt) {
         V128 bvy_v = v128_load_f32(bvy);
         V128 brs_v = v128_load_f32(brs);
 
-        V128 lx = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_X)]);
-        V128 ly = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_Y)]);
-        V128 lr = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_R)]);
         V128 w = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_W)]);
-        V128 h = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_H)]);
-        
-        V128 cosR = v128_cos_f32(br_v);
-        V128 sinR = v128_sin_f32(br_v);
-        
-        V128 wx = v128_add_f32(bx_v, v128_sub_f32(v128_mul_f32(lx, cosR), v128_mul_f32(ly, sinR)));
-        V128 wy = v128_add_f32(by_v, v128_add_f32(v128_mul_f32(lx, sinR), v128_mul_f32(ly, cosR)));
-        
-        V128 totalRot = v128_add_f32(br_v, lr);
-        V128 isAabbMask = v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::AABB));
-        
-        V128 cosTotal = v128_select(isAabbMask, one_vec, v128_cos_f32(totalRot));
-        V128 sinTotal = v128_select(isAabbMask, zero_v, v128_sin_f32(totalRot));
+        V128 aabbMinX, aabbMinY, aabbMaxX, aabbMaxY;
+        if constexpr (centeredRound) {
+            aabbMinX = v128_sub_f32(bx_v, w);
+            aabbMinY = v128_sub_f32(by_v, w);
+            aabbMaxX = v128_add_f32(bx_v, w);
+            aabbMaxY = v128_add_f32(by_v, w);
+        } else {
+            V128 lx = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_X)]);
+            V128 ly = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_Y)]);
+            V128 lr = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_LOCAL_R)]);
 
-        V128 vCount_v = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_COUNT)]);
-        int maxVCount = (int)hn::ExtractLane(hn::MaxOfLanes(DF(), vCount_v), 0);
-
-        V128 aabbMinX = v128_splat_f32(1e10f);
-        V128 aabbMinY = v128_splat_f32(1e10f);
-        V128 aabbMaxX = v128_splat_f32(-1e10f);
-        V128 aabbMaxY = v128_splat_f32(-1e10f);
-
-        if (maxVCount > 0) {
-            for (int k = 0; k < MAX_POLYGON_VERTICES; ++k) {
-                V128 vx_l = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_START + k * 2)]);
-                V128 vy_l = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_START + k * 2 + 1)]);
-                
-                V128 worldVX = v128_add_f32(wx, v128_sub_f32(v128_mul_f32(vx_l, cosTotal), v128_mul_f32(vy_l, sinTotal)));
-                V128 worldVY = v128_add_f32(wy, v128_add_f32(v128_mul_f32(vx_l, sinTotal), v128_mul_f32(vy_l, cosTotal)));
-                
-                v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2)], laneMask, worldVX);
-                v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2 + 1)], laneMask, worldVY);
-
-                V128 k_v = v128_splat_f32((float)k);
-                V128 validV = v128_lt_f32(k_v, vCount_v);
-
-                aabbMinX = v128_select(validV, v128_min_f32(aabbMinX, worldVX), aabbMinX);
-                aabbMinY = v128_select(validV, v128_min_f32(aabbMinY, worldVY), aabbMinY);
-                aabbMaxX = v128_select(validV, v128_max_f32(aabbMaxX, worldVX), aabbMaxX);
-                aabbMaxY = v128_select(validV, v128_max_f32(aabbMaxY, worldVY), aabbMaxY);
+            V128 wx = bx_v, wy = by_v;
+            const auto offset = v128_or(v128_ne_f32(lx, zero_v), v128_ne_f32(ly, zero_v));
+            if (v128_any_true(v128_and(laneMask, offset))) {
+                const V128 cosR = v128_cos_f32(br_v);
+                const V128 sinR = v128_sin_f32(br_v);
+                wx = v128_add_f32(bx_v, v128_sub_f32(v128_mul_f32(lx, cosR), v128_mul_f32(ly, sinR)));
+                wy = v128_add_f32(by_v, v128_add_f32(v128_mul_f32(lx, sinR), v128_mul_f32(ly, cosR)));
             }
-        }
-        
-        for (int k = 0; k < maxVCount; ++k) {
-            int next_k = (k + 1) % MAX_POLYGON_VERTICES;
-            V128 p1x = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2)]);
-            V128 p1y = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2 + 1)]);
-            V128 p2x = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + next_k * 2)]);
-            V128 p2y = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + next_k * 2 + 1)]);
-            
-            V128 edgeX = v128_sub_f32(p2x, p1x);
-            V128 edgeY = v128_sub_f32(p2y, p1y);
-            
-            V128 nx = edgeY;
-            V128 ny = v128_sub_f32(zero_v, edgeX);
-            
-            V128 lenSq = v128_add_f32(v128_mul_f32(nx, nx), v128_mul_f32(ny, ny));
-            V128 len = v128_sqrt_f32(lenSq);
-            V128 lenGtZero = v128_gt_f32(len, zero_v);
-            nx = v128_select(lenGtZero, v128_div_f32(nx, len), zero_v);
-            ny = v128_select(lenGtZero, v128_div_f32(ny, len), zero_v);
-            
-            v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_NORMAL_START + k * 2)], laneMask, nx);
-            v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_NORMAL_START + k * 2 + 1)], laneMask, ny);
-        }
 
-        V128 isCircleMask = v128_or(
-            v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::CIRCLE)),
-            v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::POINT))
-        );
-        V128 circMinX = v128_sub_f32(wx, w);
-        V128 circMinY = v128_sub_f32(wy, w);
-        V128 circMaxX = v128_add_f32(wx, w);
-        V128 circMaxY = v128_add_f32(wy, w);
-        
-        aabbMinX = v128_select(isCircleMask, circMinX, aabbMinX);
-        aabbMinY = v128_select(isCircleMask, circMinY, aabbMinY);
-        aabbMaxX = v128_select(isCircleMask, circMaxX, aabbMaxX);
-        aabbMaxY = v128_select(isCircleMask, circMaxY, aabbMaxY);
-        
-        V128 isCapsuleMask = v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::CAPSULE));
-        aabbMinX = v128_select(isCapsuleMask, v128_sub_f32(aabbMinX, w), aabbMinX);
-        aabbMinY = v128_select(isCapsuleMask, v128_sub_f32(aabbMinY, w), aabbMinY);
-        aabbMaxX = v128_select(isCapsuleMask, v128_add_f32(aabbMaxX, w), aabbMaxX);
-        aabbMaxY = v128_select(isCapsuleMask, v128_add_f32(aabbMaxY, w), aabbMaxY);
+            V128 vCount_v = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_COUNT)]);
+            int maxVCount = (int)hn::ExtractLane(hn::MaxOfLanes(DF(), vCount_v), 0);
+
+            aabbMinX = v128_splat_f32(1e10f);
+            aabbMinY = v128_splat_f32(1e10f);
+            aabbMaxX = v128_splat_f32(-1e10f);
+            aabbMaxY = v128_splat_f32(-1e10f);
+
+            if (maxVCount > 0) {
+                V128 totalRot = v128_add_f32(br_v, lr);
+                V128 isAabbMask = v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::AABB));
+                V128 cosTotal = v128_select(isAabbMask, one_vec, v128_cos_f32(totalRot));
+                V128 sinTotal = v128_select(isAabbMask, zero_v, v128_sin_f32(totalRot));
+                for (int k = 0; k < maxVCount; ++k) {
+                    V128 vx_l = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_START + k * 2)]);
+                    V128 vy_l = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_VERTEX_START + k * 2 + 1)]);
+
+                    V128 worldVX = v128_add_f32(wx, v128_sub_f32(v128_mul_f32(vx_l, cosTotal), v128_mul_f32(vy_l, sinTotal)));
+                    V128 worldVY = v128_add_f32(wy, v128_add_f32(v128_mul_f32(vx_l, sinTotal), v128_mul_f32(vy_l, cosTotal)));
+
+                    v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2)], laneMask, worldVX);
+                    v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2 + 1)], laneMask, worldVY);
+
+                    V128 k_v = v128_splat_f32((float)k);
+                    V128 validV = v128_lt_f32(k_v, vCount_v);
+
+                    aabbMinX = v128_select(validV, v128_min_f32(aabbMinX, worldVX), aabbMinX);
+                    aabbMinY = v128_select(validV, v128_min_f32(aabbMinY, worldVY), aabbMinY);
+                    aabbMaxX = v128_select(validV, v128_max_f32(aabbMaxX, worldVX), aabbMaxX);
+                    aabbMaxY = v128_select(validV, v128_max_f32(aabbMaxY, worldVY), aabbMaxY);
+                }
+            }
+
+            for (int k = 0; k < maxVCount; ++k) {
+                // Shorter lanes have vertex zero in their padding. The longest
+                // lane closes directly on vertex zero.
+                int next_k = k + 1 == maxVCount ? 0 : k + 1;
+                V128 p1x = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2)]);
+                V128 p1y = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + k * 2 + 1)]);
+                V128 p2x = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + next_k * 2)]);
+                V128 p2y = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_VERTEX_START + next_k * 2 + 1)]);
+
+                V128 edgeX = v128_sub_f32(p2x, p1x);
+                V128 edgeY = v128_sub_f32(p2y, p1y);
+
+                V128 nx = edgeY;
+                V128 ny = v128_sub_f32(zero_v, edgeX);
+
+                V128 lenSq = v128_add_f32(v128_mul_f32(nx, nx), v128_mul_f32(ny, ny));
+                V128 len = v128_sqrt_f32(lenSq);
+                V128 lenGtZero = v128_gt_f32(len, zero_v);
+                nx = v128_select(lenGtZero, v128_div_f32(nx, len), zero_v);
+                ny = v128_select(lenGtZero, v128_div_f32(ny, len), zero_v);
+
+                v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_NORMAL_START + k * 2)], laneMask, nx);
+                v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_WORLD_NORMAL_START + k * 2 + 1)], laneMask, ny);
+            }
+
+            V128 isCircleMask = v128_or(
+                v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::CIRCLE)),
+                v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::POINT))
+            );
+            V128 circMinX = v128_sub_f32(wx, w);
+            V128 circMinY = v128_sub_f32(wy, w);
+            V128 circMaxX = v128_add_f32(wx, w);
+            V128 circMaxY = v128_add_f32(wy, w);
+
+            aabbMinX = v128_select(isCircleMask, circMinX, aabbMinX);
+            aabbMinY = v128_select(isCircleMask, circMinY, aabbMinY);
+            aabbMaxX = v128_select(isCircleMask, circMaxX, aabbMaxX);
+            aabbMaxY = v128_select(isCircleMask, circMaxY, aabbMaxY);
+
+            V128 isCapsuleMask = v128_eq_i32(shape_v, v128_splat_i32((int)ObjectShape::CAPSULE));
+            aabbMinX = v128_select(isCapsuleMask, v128_sub_f32(aabbMinX, w), aabbMinX);
+            aabbMinY = v128_select(isCapsuleMask, v128_sub_f32(aabbMinY, w), aabbMinY);
+            aabbMaxX = v128_select(isCapsuleMask, v128_add_f32(aabbMaxX, w), aabbMaxX);
+            aabbMaxY = v128_select(isCapsuleMask, v128_add_f32(aabbMaxY, w), aabbMaxY);
+        }
 
         V128 oldAx1 = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_AX1)]);
         V128 oldAy1 = v128_load_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_AY1)]);
@@ -374,6 +432,10 @@ void World::_syncFixturesSIMD(float dt) {
         );
         contains = v128_and(contains, enoughSlack);
         
+        V128 updateMask = v128_and(laneMask, v128_not(contains));
+        updateMask = v128_andnot(updateMask, isSleepingMask);
+        if (!v128_any_true(updateMask)) continue;
+
         V128 paddingX_neg = v128_min_f32(v128_mul_f32(v128_sub_f32(bvx_v, v128_mul_f32(absRs, hy)), pad_vec), zero_v);
         V128 paddingY_neg = v128_min_f32(v128_mul_f32(v128_sub_f32(bvy_v, v128_mul_f32(absRs, hx)), pad_vec), zero_v);
         V128 paddingX_pos = v128_max_f32(v128_mul_f32(v128_add_f32(bvx_v, v128_mul_f32(absRs, hy)), pad_vec), zero_v);
@@ -384,8 +446,6 @@ void World::_syncFixturesSIMD(float dt) {
         V128 fatMaxX = v128_add_f32(v128_add_f32(aabbMaxX, paddingX_pos), margin);
         V128 fatMaxY = v128_add_f32(v128_add_f32(aabbMaxY, paddingY_pos), margin);
         
-        V128 updateMask = v128_and(laneMask, v128_not(contains));
-        updateMask = v128_andnot(updateMask, isSleepingMask);
         
         V128 finalAx1 = v128_select(updateMask, fatMinX, oldAx1);
         V128 finalAy1 = v128_select(updateMask, fatMinY, oldAy1);
@@ -397,20 +457,18 @@ void World::_syncFixturesSIMD(float dt) {
         v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_AX2)], laneMask, finalAx2);
         v128_masked_store_f32(&fdata[GET_FIXTURE_FDATA_INDEX(i, FIXTURE_FDATA_AY2)], laneMask, finalAy2);
 
-        if (v128_any_true(updateMask)) {
-            alignas(64) uint32_t maskBits[HWY_MAX_LANES_D(DF)];
-            v128_masked_store_f32(maskBits, laneMask, updateMask);
-            for (int j = 0; j < activeLanes; ++j) {
-                if (maskBits[j]) {
-                    Fixture* f = fixturesList[i + j];
-                    f->aabb.min.x = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AX1)];
-                    f->aabb.min.y = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AY1)];
-                    f->aabb.max.x = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AX2)];
-                    f->aabb.max.y = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AY2)];
-                    
-                    if (f->bvhNode) {
-                        f->bvhNode = bvh.updateLeaf(f->bvhNode, f->aabb, f->getCollisionProperties());
-                    }
+        alignas(64) uint32_t maskBits[HWY_MAX_LANES_D(DF)];
+        v128_masked_store_f32(maskBits, laneMask, updateMask);
+        for (int j = 0; j < activeLanes; ++j) {
+            if (maskBits[j]) {
+                Fixture* f = fixturesList[i + j];
+                f->aabb.min.x = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AX1)];
+                f->aabb.min.y = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AY1)];
+                f->aabb.max.x = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AX2)];
+                f->aabb.max.y = fdata[GET_FIXTURE_FDATA_INDEX(i + j, FIXTURE_FDATA_AY2)];
+
+                if (f->bvhNode) {
+                    f->bvhNode = bvh.updateLeaf(f->bvhNode, f->aabb, f->getCollisionProperties());
                 }
             }
         }

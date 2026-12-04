@@ -8,6 +8,11 @@
 using namespace std;
 
 bool CollisionSolver::_solveBoxBox() {
+    // Resolve equal separating axes in a consistent fixture order.
+    if (world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexA, FIXTURE_IDATA_ID)] >
+        world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexB, FIXTURE_IDATA_ID)]) {
+        _swap();
+    }
     int bIdxA = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexA, FIXTURE_IDATA_BODY_INDEX)];
     int bIdxB = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexB, FIXTURE_IDATA_BODY_INDEX)];
 
@@ -19,8 +24,11 @@ bool CollisionSolver::_solveBoxBox() {
         float ly = world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(fIdx, FIXTURE_FDATA_LOCAL_Y)];
         float lr = world.liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(fIdx, FIXTURE_FDATA_LOCAL_R)];
         
-        float cosR = cos(br), sinR = sin(br);
-        Vec2 worldPos(bx + (lx * cosR - ly * sinR), by + (lx * sinR + ly * cosR));
+        Vec2 worldPos(bx, by);
+        if (lx != 0.f || ly != 0.f) {
+            float cosR = cos(br), sinR = sin(br);
+            worldPos += Vec2(lx * cosR - ly * sinR, lx * sinR + ly * cosR);
+        }
         
         int shape = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fIdx, FIXTURE_IDATA_SHAPE)];
         float worldRot = (shape == (int)ObjectShape::AABB) ? 0.0f : (br + lr);
@@ -40,18 +48,49 @@ bool CollisionSolver::_solveBoxBox() {
     float halfA[2] = { wA / 2.0f, hA / 2.0f };
     float halfB[2] = { wB / 2.0f, hB / 2.0f };
 
+    const Vec2 centerA(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_X)],
+                       world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_Y)]);
+    const Vec2 centerB(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_X)],
+                       world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_Y)]);
+    const float spinA = world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_RS)];
+    const float spinB = world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_RS)];
+    const Vec2 offsetA = pA - centerA, offsetB = pB - centerB;
+    const Vec2 centerVelocity = _relativeVelocity + offsetB.perp() * spinB - offsetA.perp() * spinA;
+    // An AABB translates with its fixture center but its axes stay fixed.
+    const float turnA = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexA, FIXTURE_IDATA_SHAPE)] == (int)ObjectShape::BOX ? spinA : 0.f;
+    const float turnB = world.liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(_indexB, FIXTURE_IDATA_SHAPE)] == (int)ObjectShape::BOX ? spinB : 0.f;
+    const float fastTravel = speculativeTravelFraction * std::min({wA, hA, wB, hB});
+
     Vec2 relPos = pB - pA;
     float minOverlap = FLT_MAX;
     int bestAxis = -1;
 
+    const float parallel = std::abs(axesA[0].dot(axesB[0]));
+    const float perpendicular = std::abs(axesA[0].dot(axesB[1]));
+    const float normA = axesA[0].magnitudeSquared(), normB = axesB[0].magnitudeSquared();
+    const float radiusA[4] = {
+        halfA[0] * normA, halfA[1] * normA,
+        halfA[0] * parallel + halfA[1] * perpendicular,
+        halfA[0] * perpendicular + halfA[1] * parallel
+    };
+    const float radiusB[4] = {
+        halfB[0] * parallel + halfB[1] * perpendicular,
+        halfB[0] * perpendicular + halfB[1] * parallel,
+        halfB[0] * normB, halfB[1] * normB
+    };
     for (int i = 0; i < 4; ++i) {
         Vec2 axis = (i < 2) ? axesA[i] : axesB[i - 2];
-        float projA = halfA[0] * abs(axis.dot(axesA[0])) + halfA[1] * abs(axis.dot(axesA[1]));
-        float projB = halfB[0] * abs(axis.dot(axesB[0])) + halfB[1] * abs(axis.dot(axesB[1]));
-        float dist = abs(relPos.dot(axis));
-        float overlap = projA + projB - dist;
+        const float separation = relPos.dot(axis);
+        float dist = abs(separation);
+        float overlap = radiusA[i] + radiusB[i] - dist;
 
-        if (overlap < -_speculativeMargin) return false;
+        if (overlap < -_speculativeMargin) {
+            // Bound closing speed along this axis, including the angular velocity
+            // of the corners. The narrow phase checks each actual endpoint below.
+            const float closing = (separation >= 0.f ? -1.f : 1.f) * centerVelocity.dot(axis)
+                                + std::abs(turnA) * radiusA[i ^ 1] + std::abs(turnB) * radiusB[i ^ 1];
+            if (closing * _dt < std::max(-overlap, fastTravel)) return false;
+        }
         if (overlap < minOverlap) {
             minOverlap = overlap;
             bestAxis = i;
@@ -84,7 +123,6 @@ bool CollisionSolver::_solveBoxBox() {
         if (-incAxes[i].dot(refNormal) < minDot) { minDot = -incAxes[i].dot(refNormal); incAxisIdx = i + 2; }
     }
 
-    Vec2 incNormal = (incAxisIdx < 2) ? incAxes[incAxisIdx] : incAxes[incAxisIdx - 2] * -1.0f;
     Vec2 incVertices[2];
     if (incAxisIdx == 0) { // +X face
         incVertices[0] = incP + incAxes[0] * incHalf[0] + incAxes[1] * incHalf[1];
@@ -128,43 +166,34 @@ bool CollisionSolver::_solveBoxBox() {
     // Clip against reference face plane
     float refOffset = refNormal.dot(refP + refNormal * refHalf[bestAxis % 2]);
     
+    // Cache the two ends of the support interval in a stable fixture frame.
+    // Clipping can reverse output order, and either face can win the SAT tie.
+    const int refFace = bestAxis % 2 + (refNormal.dot(refAxes[bestAxis % 2]) < 0 ? 2 : 0);
+    const int faceA = aIsReference ? refFace : incAxisIdx;
+    const int faceB = aIsReference ? incAxisIdx : refFace;
+    const Vec2 edge = axesA[1 - faceA % 2];
+    const bool firstIsHigh = (clippedVertices[0] - clippedVertices[1]).dot(edge) > 0;
+
     bool foundCollision = false;
     for (int i = 0; i < count; ++i) {
         float d = refNormal.dot(clippedVertices[i]) - refOffset;
-        if (d <= _speculativeMargin) {
-            Vec2 contactPoint = clippedVertices[i]; // Deepest points are on the incident box
-            float penetration = -d;
+        Vec2 contactPoint = clippedVertices[i]; // Deepest points are on the incident box
+        float penetration = -d;
 
-            Vec2 vA(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_VX)], world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_VY)]);
-            Vec2 vB(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_VX)], world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_VY)]);
-            float rsA = world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxA, BODY_FDATA_RS)];
-            float rsB = world.liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdxB, BODY_FDATA_RS)];
-            
-            Vec2 rA_vec = contactPoint - pA, rB_vec = contactPoint - pB;
-            Vec2 totalVelocityA = vA + Vec2(-rA_vec.y * rsA, rA_vec.x * rsA);
-            Vec2 totalVelocityB = vB + Vec2(-rB_vec.y * rsB, rB_vec.x * rsB);
-            Vec2 relativeVel = totalVelocityB - totalVelocityA;
+        const Vec2 relativeVel = centerVelocity + (contactPoint - pB).perp() * turnB - (contactPoint - pA).perp() * turnA;
 
-            // Check for speculative contact
-            float vn = relativeVel.dot(normal);
-            if (penetration <= 0.0f && vn >= penetration / _dt) {
-                continue;
-            }
-
-            foundCollision = true;
-
-            ContactID id;
-            id.features.indexA = i; // which clipped vertex
-            id.features.indexB = bestAxis; // which reference face
-            id.features.typeA = 0; // vertex
-            id.features.typeB = 1; // face
-            if (!aIsReference) {
-                std::swap(id.features.indexA, id.features.indexB);
-                std::swap(id.features.typeA, id.features.typeB);
-            }
-
-            collisions.push_back(CollisionInfo{true, contactPoint, normal, penetration, _indexA, _indexB, totalVelocityB - totalVelocityA, 0.0f, id});
+        // Check for speculative contact
+        float vn = relativeVel.dot(normal);
+        if (penetration <= 0.f && (vn >= penetration / _dt || (d > _speculativeMargin && -vn * _dt < fastTravel))) {
+            continue;
         }
+
+        foundCollision = true;
+
+        const bool highEndpoint = (i == 0) == firstIsHigh;
+        const ContactID id((highEndpoint << 4) | (faceB << 2) | faceA);
+
+        collisions.push_back(CollisionInfo{true, contactPoint, normal, penetration, _indexA, _indexB, relativeVel, 0.0f, id});
     }
 
     return foundCollision;

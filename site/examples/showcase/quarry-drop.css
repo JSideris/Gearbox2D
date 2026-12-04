@@ -1,0 +1,82 @@
+.quarry-drop {
+	-webkit-user-select: none;
+	user-select: none;
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	background: linear-gradient(165deg, #142b34, #24474a 62%, #17292d);
+	color: #fff0d9;
+	font-family: inherit;
+}
+.quarry-tools {
+	padding: clamp(8px, 2.5%, 24px);
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5em 1em;
+}
+.quarry-tools strong {
+	font-size: clamp(1.1rem, 3vw, 2rem);
+	letter-spacing: -0.04em;
+}
+.quarry-tools output {
+	color: #ffd291;
+	font: 0.85rem monospace;
+}
+.quarry-tools div {
+	display: flex;
+	gap: 0.45em;
+	flex-wrap: wrap;
+	width: 100%;
+}
+.quarry-tools button {
+	color: #ffe9d0;
+	background: #254149;
+	border: 1px solid #70918d;
+	border-radius: 4px;
+	padding: 0.45em 0.7em;
+	cursor: pointer;
+}
+.quarry-tools button:first-child,
+.quarry-tools button[aria-pressed="true"] {
+	background: #f4c186;
+	color: #292d2d;
+}
+.quarry-tools button:disabled {
+	opacity: 0.6;
+}
+.quarry-drop svg {
+	width: 100%;
+	flex: 1;
+	min-height: 0;
+	touch-action: none;
+	cursor: crosshair;
+}
+.quarry-fixtures [data-rock] rect {
+	stroke: #a5f5df;
+	stroke-width: 0.12;
+}
+.quarry-drop p {
+	margin: 0;
+	padding: 8px 3% 14px;
+	color: #d0e3df;
+	font-size: 0.85rem;
+}
+.quarry-rebuilt {
+	fill: #ffde7540;
+	stroke: #ffdc78;
+	stroke-width: 0.22;
+	pointer-events: none;
+	animation: quarry-rebuild 0.7s ease-out;
+}
+@keyframes quarry-rebuild {
+	from {
+		fill: #ffde75c0;
+	}
+}
+.quarry-work {
+	background: #19232b;
+}

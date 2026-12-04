@@ -213,6 +213,7 @@ export class Fixture {
 	}
 	set radius(v) {
 		this.setAllFloats(FIXTURE_RADIUS_OFFSET, v);
+		this.body.world.world.fixtureGeometryChanged(this.body.internalId);
 	}
 
 	get width() {
@@ -220,6 +221,7 @@ export class Fixture {
 	}
 	set width(v) {
 		this.setAllFloats(FIXTURE_WIDTH_OFFSET, v);
+		this.body.world.world.fixtureGeometryChanged(this.body.internalId);
 	}
 
 	get height() {
@@ -227,6 +229,7 @@ export class Fixture {
 	}
 	set height(v) {
 		this.setAllFloats(FIXTURE_HEIGHT_OFFSET, v);
+		this.body.world.world.fixtureGeometryChanged(this.body.internalId);
 	}
 
 	get restitution() {

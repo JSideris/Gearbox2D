@@ -1,5 +1,6 @@
 #include "collision-solver.h"
 #include "world.h"
+#include "fixture.h"
 #include "constants.h"
 #include <cmath>
 #include <algorithm>
@@ -51,13 +52,26 @@ bool CollisionSolver::solve(int indexA, int indexB, float dt) {
     
     // If travel distance is less than 25% of the object size, we don't need speculative contacts.
     // This preserves high-fidelity discrete physics for slow/resting objects.
-    if (travelDist < minSize * 0.25f) {
+    if (travelDist < minSize * speculativeTravelFraction) {
         _speculativeMargin = 0.0f;
     } else {
         // Otherwise, ensure the margin is large enough to catch the collision this frame.
         _speculativeMargin = std::max(globalSpecMargin, travelDist);
     }
 
+    if (shapeA == (int)ObjectShape::POLYGON || shapeB == (int)ObjectShape::POLYGON) {
+        auto* a = world.getFixtureAtIndex(_indexA);
+        auto* b = world.getFixtureAtIndex(_indexB);
+        if (a->terrainFaces || b->terrainFaces) {
+            auto* terrain = a->terrainFaces ? a : b;
+            auto* actor = terrain == a ? b : a;
+            // Buried fixtures need ordinary volume contacts for depenetration.
+            if (!terrainContainsCentre(terrain, actor)) {
+                if (terrain == b) _swap();
+                return terrainContacts(terrain, actor);
+            }
+        }
+    }
     switch(static_cast<ObjectShape>(shapeA)){
         case ObjectShape::AABB:
             switch(static_cast<ObjectShape>(shapeB)){

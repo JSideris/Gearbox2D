@@ -1,3 +1,5 @@
+import { buoyancyParameters, type BuoyancyOptions, type Submersion } from "./Buoyancy.js";
+import { prepareAerodynamics, type AerodynamicsOptions } from "./Aerodynamics.js";
 import {
 	BODY_ID_OFFSET,
 	BODY_TYPE_OFFSET,
@@ -11,6 +13,7 @@ import {
 	BODY_RS_OFFSET,
 	BODY_MASS_OFFSET,
 	BODY_G_SCALE_OFFSET,
+	BODY_TYPES,
 	BODY_DAMPING_OFFSET,
 	BODY_ANGULAR_DAMPING_OFFSET,
 	BODY_FX_OFFSET,
@@ -75,7 +78,11 @@ export class Body {
 
 	/** @internal Create a new body (handles WASM object creation and initial fixtures) */
 	static create(world: World, internalId: number, externalId: number | undefined, options: BodyOptions): Body {
-		const { fixtures, shape, id, ...rest } = options;
+		const { fixtures, shape, id, aerodynamics, buoyancy, ...rest } = options;
+		const displacement = buoyancy ? buoyancyParameters(buoyancy) : null;
+		const aero = aerodynamics ? prepareAerodynamics(aerodynamics) : null;
+		if (aero && rest.type !== undefined && rest.type !== BODY_TYPES.DYNAMIC_OBJECT)
+			throw new TypeError("Aerodynamics requires a dynamic body");
 		const index = world.world.createBody(internalId, rest);
 		world.refreshViews();
 		const body = new Body(index, world, internalId, externalId);
@@ -91,6 +98,11 @@ export class Body {
 			Fixture.create(body, { ...fixtureRest, shape, id: fixtureId } as FixtureOptions);
 		}
 
+		if (displacement && !world.world.setBuoyancy(internalId, ...displacement)) {
+			world.removeBody(body);
+			throw new TypeError("Buoyancy requires a dynamic body with one solid fixture or an explicit convex hull");
+		}
+		if (aero) aero(world.world, internalId);
 		return body;
 	}
 
@@ -186,6 +198,40 @@ export class Body {
 	}
 	set linearDamping(v) {
 		this.floats.set(BODY_DAMPING_OFFSET, v);
+	}
+
+	/** Mark cached drag geometry dirty after direct fixture-buffer edits. */
+	invalidateAerodynamicGeometry() {
+		if (this.world.bodiesByInternalId[this.internalId] !== this) throw new Error("Body is no longer in its world");
+		this.world.world.invalidateAerodynamicGeometry(this.internalId);
+	}
+
+	/** Replace the aerodynamic definition, or restore linear damping with false. */
+	setAerodynamics(options: boolean | AerodynamicsOptions) {
+		if (this.world.bodiesByInternalId[this.internalId] !== this) throw new Error("Body is no longer in its world");
+		if (options === false) this.world.world.disableAerodynamics(this.internalId);
+		else if (!prepareAerodynamics(options)(this.world.world, this.internalId))
+			throw new TypeError("Aerodynamics requires a dynamic body");
+	}
+
+	private assertLiveBuoyancyBody() {
+		if (this.world.bodiesByInternalId[this.internalId] !== this) throw new Error("Body is no longer in its world");
+	}
+
+	setBuoyancy(options: true | BuoyancyOptions = true) {
+		this.assertLiveBuoyancyBody();
+		if (!this.world.world.setBuoyancy(this.internalId, ...buoyancyParameters(options)))
+			throw new TypeError("Buoyancy requires a dynamic body with one solid fixture or an explicit convex hull");
+	}
+
+	clearBuoyancy() {
+		this.assertLiveBuoyancyBody();
+		this.world.world.clearBuoyancy(this.internalId);
+	}
+
+	get submersion(): Submersion {
+		this.assertLiveBuoyancyBody();
+		return this.world.world.getSubmersion(this.internalId);
 	}
 
 	get angularDamping() {

@@ -6,6 +6,9 @@ export type OnCleanupCallback = (world: World) => void;
 export type OnRenderCallback = (world: World) => void;
 
 export interface ExampleOptions {
+	resetOnTimeSkip?: boolean;
+	onStepMeasured?: (milliseconds: number) => void;
+	maxCatchUpSteps?: number;
 	onInit?: OnInitCallback;
 	onInitRaw?: string;
 	onTick?: OnTickCallback;
@@ -20,6 +23,9 @@ export interface ExampleOptions {
 }
 
 export default class Example {
+	public resetOnTimeSkip: boolean;
+	public onStepMeasured?: (milliseconds: number) => void;
+	public maxCatchUpSteps?: number;
 	public onInit?: OnInitCallback;
 	public onInitRaw?: string;
 	public onTick?: OnTickCallback;
@@ -33,6 +39,9 @@ export default class Example {
 	public globalLines: string[];
 
 	constructor(options: ExampleOptions) {
+		this.onStepMeasured = options.onStepMeasured;
+		this.maxCatchUpSteps = options.maxCatchUpSteps;
+		this.resetOnTimeSkip = options.resetOnTimeSkip ?? false;
 		this.onInit = options.onInit;
 		this.onInitRaw = options.onInitRaw;
 		this.onTick = options.onTick;

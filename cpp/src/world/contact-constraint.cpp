@@ -8,30 +8,18 @@
 
 namespace {
 
-float computeConeNormalCap(const ContactConstraint& contact, float imA, float imB) {
-	float mSupport = 0.0f;
-	if (imA > 0.0f) {
-		mSupport = std::max(mSupport, 1.0f / imA);
-	}
-	if (imB > 0.0f) {
-		mSupport = std::max(mSupport, 1.0f / imB);
-	}
-	if (mSupport <= 0.0f) {
-		return 0.0f;
-	}
-	const float dt = contact.a->world.getTimeStep();
-	const float gN = std::abs(contact.a->world.getGravity().dot(contact.normal));
-	return mSupport * gN * dt;
+// A dynamic pair can limit the extra normal load available to friction.
+// Mass, gravity and the contact frame stay fixed throughout the velocity sweeps.
+float computeFrictionSupportCap(const ContactConstraint& c, float imA, float imB) {
+    if (imA <= 0.f || imB <= 0.f || c.staticFriction >= 1.f || c.staticFriction <= 0.f) return -1.f;
+    const float mass = 1.f / std::min(imA, imB);
+    return mass * std::abs(c.a->world.getGravity().dot(c.normal)) * c.a->world.getTimeStep();
 }
 
-float coneNormalForFriction(const ContactConstraint& contact, float normalImpulse, float frictionNormalBase, float coneCap) {
-	const bool bothDynamic = contact.a->getInverseMass() > 0.0f && contact.b->getInverseMass() > 0.0f;
-	if (!bothDynamic || contact.staticFriction >= 1.0f) {
-		return normalImpulse;
-	}
-	const float jammedN = std::max(0.0f, normalImpulse - frictionNormalBase);
-	const float jammedCap = coneCap + frictionNormalBase;
-	return frictionNormalBase + std::min(jammedN, jammedCap);
+float coneNormalForFriction(const ContactConstraint& c) {
+    if (c.frictionSupportCap < 0.f) return c.normalImpulse;
+    const float base = c.frictionNormalBase;
+    return base + std::min(std::max(0.f, c.normalImpulse - base), c.frictionSupportCap + base);
 }
 
 // Component B for overlapping non-bounce contacts: bounce taxes launch with
@@ -206,17 +194,27 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
     }
 
     shouldBounce = enableRestitution && (relativeVn < -RESTITUTION_THRESHOLD || (depth < 0.0f && relativeVn < depth / dt));
+    // The uncorrected solver uses the raw impact speed. Treat a positive
+    // rebound that gravity would reverse by the next velocity sample as
+    // support. Shared gravity cancels and transient applied forces are not
+    // assumed to persist into the next step.
+    const float scaleA = imA > 0.0f ? a->getGravityScale() : 0.0f;
+    const float scaleB = imB > 0.0f ? b->getGravityScale() : 0.0f;
+    const float closingGravityStep = (scaleA - scaleB) * a->world.getGravity().dot(normal) * dt;
+    const float launchSpeed = restitution * std::max(0.0f, -relativeVn);
+    if (launchSpeed > 0.0f && launchSpeed <= closingGravityStep) {
+        shouldBounce = false;
+    }
     if (suppressBounceOnSupportedWake(*this)) {
         shouldBounce = false;
     }
     krbPositionScale = 1.0f;
 
     if (shouldBounce) {
-        float vFinal = restitution * std::max(0.0f, -relativeVn);
         if (depth < 0.0f) {
-            bias = -std::max(vFinal, depth / dt);
+            bias = -std::max(launchSpeed, depth / dt);
         } else {
-            bias = -vFinal;
+            bias = -launchSpeed;
         }
     } else {
         if (depth < 0.0f) {
@@ -256,6 +254,7 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
     float cB = std::cos(-thetaB), sB = std::sin(-thetaB);
     localAnchorB = Vec2(rB.x * cB - rB.y * sB, rB.x * sB + rB.y * cB);
 
+    frictionSupportCap = computeFrictionSupportCap(*this, imA, imB);
     maybeSeedRestingWakeImpulse(*this, relativeVn, shouldBounce);
 }
 
@@ -448,6 +447,15 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
 
     V128 vFinal = v128_mul_f32(restitution, v128_max_f32(zero_v, v128_neg_f32(relativeVn)));
 
+    const V128 scaleA = v128_select(v128_gt_f32(imA, zero_v), gather_body_fdata(idxA, BODY_FDATA_G_SCALE), zero_v);
+    const V128 scaleB = v128_select(v128_gt_f32(imB, zero_v), gather_body_fdata(idxB, BODY_FDATA_G_SCALE), zero_v);
+    const Vec2 gravity = world.getGravity();
+    const V128 gravityN = v128_dot_f32(v128_splat_f32(gravity.x), v128_splat_f32(gravity.y), normalX, normalY);
+    const V128 closingGravityStep = v128_mul_f32(v128_mul_f32(v128_sub_f32(scaleA, scaleB), gravityN), dt_v);
+    const V128 unresolvedLaunch = v128_and(v128_gt_f32(vFinal, zero_v),
+                                           v128_le_f32(vFinal, closingGravityStep));
+    shouldBounce = v128_and(shouldBounce, v128_not(unresolvedLaunch));
+
     // Bias calculation
     V128 bias_bounce = v128_select(depth_lt_zero, v128_neg_f32(v128_max_f32(vFinal, depth_over_dt)), v128_neg_f32(vFinal));
     V128 bias_no_bounce = v128_select(depth_lt_zero, v128_neg_f32(depth_over_dt), zero_v);
@@ -523,6 +531,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
         batch[i]->localAnchorA = Vec2(resLAx[i], resLAy[i]);
         batch[i]->localNormalA = Vec2(resLNAx[i], resLNAy[i]);
         batch[i]->localAnchorB = Vec2(resLBx[i], resLBy[i]);
+        batch[i]->frictionSupportCap = computeFrictionSupportCap(*batch[i], batch[i]->a->getInverseMass(), batch[i]->b->getInverseMass());
         maybeSeedRestingWakeImpulse(*batch[i], resRelativeVnSeed[i], resBounce[i] != 0.0f);
     }
 #else
@@ -623,17 +632,13 @@ void ContactConstraint::solveFastSIMD(ContactConstraint** batch) {
         V128 vt = v128_dot_f32(relVelX_f, relVelY_f, tangentX, tangentY);
         V128 dLambdaT = v128_mul_f32(v128_neg_f32(vt), tMass);
 
-        alignas(16) float imA_arr[4], imB_arr[4], normalImpulse_arr[4], coneNormal_arr[4];
-        v128_store_f32(imA_arr, imA);
-        v128_store_f32(imB_arr, imB);
-        v128_store_f32(normalImpulse_arr, normalImpulse);
-        for (int lane = 0; lane < 4; ++lane) {
-            const float coneCap = computeConeNormalCap(*batch[lane], imA_arr[lane], imB_arr[lane]);
-            coneNormal_arr[lane] = coneNormalForFriction(
-                *batch[lane], normalImpulse_arr[lane], batch[lane]->frictionNormalBase, coneCap);
-        }
-        V128 coneNormal = v128_load_f32(coneNormal_arr);
-
+        V128 cap = v128_make_f32(batch[0]->frictionSupportCap, batch[1]->frictionSupportCap,
+                                 batch[2]->frictionSupportCap, batch[3]->frictionSupportCap);
+        V128 base = v128_make_f32(batch[0]->frictionNormalBase, batch[1]->frictionNormalBase,
+                                  batch[2]->frictionNormalBase, batch[3]->frictionNormalBase);
+        V128 extra = v128_max_f32(zero_v, v128_sub_f32(normalImpulse, base));
+        V128 limited = v128_add_f32(base, v128_min_f32(extra, v128_add_f32(cap, base)));
+        V128 coneNormal = v128_select(v128_lt_f32(cap, zero_v), normalImpulse, limited);
         V128 maxStaticFric = v128_mul_f32(staticFric, coneNormal);
         V128 maxKineticFric = v128_mul_f32(kineticFric, coneNormal);
         V128 oldImpulseT = frictionImpulse;
@@ -718,8 +723,7 @@ void ContactConstraint::solveFast() {
         float vt = relVel_new.dot(tangent);
         float dLambdaT = -vt * tangentMass;
 
-        const float coneCap = computeConeNormalCap(*this, sA.im, sB.im);
-        const float coneNormal = coneNormalForFriction(*this, normalImpulse, frictionNormalBase, coneCap);
+        const float coneNormal = coneNormalForFriction(*this);
         float maxStaticFriction = staticFriction * coneNormal;
         float maxKineticFriction = kineticFriction * coneNormal;
         float oldImpulseT = frictionImpulse;
@@ -770,8 +774,7 @@ void ContactConstraint::solve(bool enableNormal, bool enableFriction) {
         float dLambdaT = -vt * tangentMass;
 
         if (std::isfinite(dLambdaT)) {
-            const float coneCap = computeConeNormalCap(*this, imA, imB);
-            const float coneNormal = coneNormalForFriction(*this, normalImpulse, frictionNormalBase, coneCap);
+            const float coneNormal = coneNormalForFriction(*this);
             float maxStaticFriction = staticFriction * coneNormal;
             float maxKineticFriction = kineticFriction * coneNormal;
             float oldImpulseT = frictionImpulse;

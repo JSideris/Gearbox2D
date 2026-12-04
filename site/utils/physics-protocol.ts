@@ -39,6 +39,7 @@ export enum JointType {
 export interface DebugJoint {
 	id: number | string;
 	type: JointType;
+	color?: string;
 	bodyAId: number | string;
 	bodyBId: number | string;
 	anchorA: { x: number; y: number }; // World coordinates or relative to bodies? Let's use world for protocol
@@ -51,6 +52,12 @@ export interface DebugFrame {
 	bodies: DebugBody[];
 	joints: DebugJoint[];
 	interpolationAlpha: number;
+}
+
+export interface SpringOptions {
+	length: number;
+	frequencyHz: number;
+	dampingRatio: number;
 }
 
 export interface PhysicsEngineAdapter {
@@ -97,6 +104,7 @@ export interface PhysicsEngineAdapter {
 			canSleep?: boolean;
 		},
 	): void;
+	createSpringJoint?(id: number, bodyAId: number, bodyBId: number, options: SpringOptions): void;
 	createDistanceJoint(id: number | string, bodyAId: number | string, bodyBId: number | string, options?: any): void;
 	createHingeJoint(
 		id: number | string,
@@ -111,6 +119,9 @@ export interface PhysicsEngineAdapter {
 	createPoint(id: number | string, x: number, y: number, isStatic: boolean, options?: any): void;
 	getMemoryUsage?(): number;
 	getBodyCount(): number;
+	isBodySleeping(id: number | string): boolean;
+	/** For engines whose benchmark adapter normally disables world-wide sleep. */
+	enableSleeping?(): void;
 	getVelocity(id: number | string): { x: number; y: number };
 	getPosition(id: number | string): { x: number; y: number };
 	setGravity(x: number, y: number): void;

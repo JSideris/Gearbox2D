@@ -57,6 +57,7 @@ void NavSystem::destroy() {
     hierarchy.reset();
     grid.reset();
     tracked.clear();
+    trackedSlots.clear();
     trackMask = 0;
     anyDirty = false;
     pendingRect[0] = pendingRect[1] = 1 << 30;
@@ -96,6 +97,10 @@ void NavSystem::addDisc(double x, double y, double r, double keepOut) {
     growRect(rect[0], rect[1], rect[2], rect[3]);
 }
 
+bool NavSystem::setTerrainWeights(std::vector<double> weights) {
+    return grid && grid->setTerrainWeights(std::move(weights), hierarchy.get());
+}
+
 void NavSystem::buildHierarchy(int cluster, int wideEntrance) {
     if (!grid) return;
     ioBegin();
@@ -122,44 +127,57 @@ static NavSystem::Tracked makeTracked(Fixture* f) {
     t.x = f->body->getX(); t.y = f->body->getY(); t.r = f->body->getRotation();
     t.minX = f->aabb.min.x; t.minY = f->aabb.min.y; t.maxX = f->aabb.max.x; t.maxY = f->aabb.max.y;
     t.dirty = true;
-    t.removed = false;
     return t;
 }
 
 void NavSystem::track(uint32_t mask, int flags) {
-    for (Tracked& t : tracked) { t.removed = true; t.dirty = true; t.f = nullptr; }
-    anyDirty = !tracked.empty();
+    onWorldCleared();
     trackMask = mask;
     trackFlags = flags;
     if (!grid || mask == 0) return;
     int n = world.getFixtureCount();
     for (int i = 0; i < n; i++) {
         Fixture* f = world.getFixtureAtIndex(i);
-        if (wantsTrack(f)) { tracked.push_back(makeTracked(f)); anyDirty = true; }
+        onFixtureCreated(f);
     }
 }
 
 void NavSystem::onFixtureCreated(Fixture* f) {
     if (!grid || !wantsTrack(f)) return;
+    trackedSlots[f] = tracked.size();
     tracked.push_back(makeTracked(f));
     anyDirty = true;
 }
 
-void NavSystem::onBodyRemoved(Body* b) {
-    for (Tracked& t : tracked) {
-        if (!t.removed && t.f && t.f->body == b) { t.removed = true; t.dirty = true; t.f = nullptr; anyDirty = true; }
+void NavSystem::onFixtureRemoved(Fixture* f) {
+    auto it = trackedSlots.find(f);
+    if (it == trackedSlots.end()) return;
+    const size_t slot = it->second;
+    // Retire exactly the cells from the last raster. sync() publishes the dirty rect.
+    rasterTracked(tracked[slot], false);
+    if (slot + 1 != tracked.size()) {
+        tracked[slot] = std::move(tracked.back());
+        trackedSlots[tracked[slot].f] = slot;
     }
+    tracked.pop_back();
+    trackedSlots.erase(it);
+}
+
+void NavSystem::onBodyRemoved(Body* b) {
+    if (tracked.empty()) return;
+    for (auto* f : b->fixtures) onFixtureRemoved(f);
 }
 
 void NavSystem::onWorldCleared() {
-    for (Tracked& t : tracked) { t.removed = true; t.dirty = true; t.f = nullptr; }
-    if (!tracked.empty()) anyDirty = true;
+    for (Tracked& t : tracked) rasterTracked(t, false);
+    tracked.clear();
+    trackedSlots.clear();
+    anyDirty = false;
 }
 
 // The only nav work inside World::step: note which tracked fixtures moved.
 void NavSystem::afterStep() {
     for (Tracked& t : tracked) {
-        if (t.removed || !t.f) continue;
         const Fixture* f = t.f;
         float x = f->body->getX(), y = f->body->getY(), r = f->body->getRotation();
         if (x != t.x || y != t.y || r != t.r || f->aabb.min.x != t.minX || f->aabb.min.y != t.minY ||
@@ -238,10 +256,9 @@ void NavSystem::sync() {
         for (Tracked& t : tracked) {
             if (!t.dirty) continue;
             rasterTracked(t, false);
-            if (!t.removed) rasterTracked(t, true);
+            rasterTracked(t, true);
             t.dirty = false;
         }
-        tracked.erase(std::remove_if(tracked.begin(), tracked.end(), [](const Tracked& t) { return t.removed; }), tracked.end());
         anyDirty = false;
     }
     if (pendingRect[2] >= pendingRect[0]) {
@@ -251,9 +268,10 @@ void NavSystem::sync() {
         pendingRect[2] = pendingRect[3] = -1;
         if (changed[2] >= changed[0]) {
             grid->staticVersion++;
-            if (hierarchy) hierarchy->rebuild(changed[0], changed[1], changed[2], changed[3]);
+            if (hierarchy) hierarchy->markDirtyRect(changed[0], changed[1], changed[2], changed[3]);
         }
     }
+    if (hierarchy) hierarchy->rebuildDirty();
 }
 
 void NavSystem::syncAndPublish() {

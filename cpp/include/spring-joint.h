@@ -2,6 +2,8 @@
 #define SPRING_JOINT_H
 
 #include "joint.h"
+#include <vector>
+#include "simd-math.h"
 
 class SpringJoint : public Joint {
 public:
@@ -18,6 +20,13 @@ public:
     static void preSolveSIMD(SpringJoint** joints, float dt);
     void solve() override;
     void solveFast() override;
+    struct BatchCoefficients {
+        V128 mass, bias, gamma, normalX, normalY, rAx, rAy, rBx, rBy;
+        bool supportedWake;
+        bool centered;
+    };
+    static BatchCoefficients packCoefficients(SpringJoint** joints);
+    static void solveFastSIMD(SpringJoint** joints, const BatchCoefficients& coefficients);
     static void solveFastSIMD(SpringJoint** joints);
     void solvePosition() override;
 
@@ -42,6 +51,10 @@ public:
     void clearAccumulatedImpulse() override { impulse = 0.0f; }
 
 private:
+    friend class World;
+    static bool trySolveAlternatingColors(const std::vector<std::vector<Joint*>>& colors, int iterations);
+    template<bool Centered>
+    static void solveFour(SpringJoint** joints, const BatchCoefficients& coefficients);
     float impulse;
     Vec2 normal;
     Vec2 rA, rB;

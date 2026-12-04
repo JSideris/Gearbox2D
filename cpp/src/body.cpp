@@ -388,6 +388,7 @@ void Body::recomputeInverseInertia() {
             totalInertia += data.inertia + data.mass * dSq;
         }
         if (center.magnitudeSquared() > 0.0001f) {
+            world.invalidateAerodynamicGeometry(id);
             float pr = getRotation(); Vec2 worldCenterShift = center.rotate(pr);
             world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_X)] += worldCenterShift.x;
             world.liveBodyFloatData[GET_BODY_FDATA_INDEX(worldIndex, BODY_FDATA_Y)] += worldCenterShift.y;

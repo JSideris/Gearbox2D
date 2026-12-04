@@ -276,7 +276,7 @@ HingeSolveSnapshot runHingeScalar(HingeJoint* hinge, const HingeSolveSnapshot& i
 } // namespace
 
 TEST(JointSimdParity, GearSolveFastMatchesScalar) {
-	const float ratios[4] = { 2.0f, 2.0f, 2.0f, 0.0f };
+	const float ratios[4] = { -1.0f, 2.0f, 2.0f, 0.0f };
 	const bool fixedEngine[4] = { false, true, false, false };
 	const bool fixedDriven[4] = { false, false, true, false };
 	const float wInit[4][4] = {
@@ -596,6 +596,9 @@ TEST(JointSimdParity, DistancePinAndMixedRodBatches) {
                 int a = 2 * i + 1, b = a + 1, id = 100 + i;
                 world.createBody(a, makeBoxOptions(0, 0, 1, ObjectType::DYNAMIC_OBJECT));
                 world.createBody(b, makeBoxOptions(length, 1, 2 + i, ObjectType::DYNAMIC_OBJECT));
+                // Mix a second pin's transverse row with full point matrices.
+                // Reverse the endpoints and use an oblique line between pins.
+                if (i == 2) world.createHingeJoint(200, b, a, 0.25f, -0.25f, 0.25f, 0.75f);
                 world.createDistanceJoint(id, a, b, 0, 0.5f, 0, -0.5f, length);
                 world.getBody(a)->setVelocity(Vec2(i + 1, -0.5f));
                 world.getBody(b)->setAngularVelocity(-1.0f);
@@ -630,5 +633,64 @@ TEST(JointSimdParity, DistancePinAndMixedRodBatches) {
                 EXPECT_NEAR(forceA.y, forceB.y, kTol);
             }
         }
+    }
+}
+
+TEST(JointSimdParity, SpringBatchPreservesSpinAndRespondsToOneOffsetAnchor) {
+    for (bool offset : {false, true}) {
+        World scalarWorld, batchWorld;
+        SpringJoint* batch[4];
+        SpringSolveSnapshot expected[4], actual[4];
+        for (int i = 0; i < 4; ++i) {
+            const float anchor = offset && i == 3 ? 0.75f : 0.0f;
+            auto* scalar = createDynamicSpringPair(scalarWorld, 20 * i + 1, 5, anchor, 1);
+            batch[i] = createDynamicSpringPair(batchWorld, 20 * i + 1, 5, anchor, 1);
+            scalar->preSolve(kDt);
+            batch[i]->preSolve(kDt);
+            expected[i] = captureSpringSolveState(scalar);
+            expected[i].sA.w = 2 + i;
+            expected[i].sB.w = -4 - i;
+            actual[i] = expected[i];
+            scalar->context.a = &expected[i].sA;
+            scalar->context.b = &expected[i].sB;
+            scalar->solveFast();
+            batch[i]->context.a = &actual[i].sA;
+            batch[i]->context.b = &actual[i].sB;
+        }
+        SpringJoint::solveFastSIMD(batch);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_NEAR(actual[i].sA.v.x, expected[i].sA.v.x, kTol);
+            EXPECT_NEAR(actual[i].sB.v.y, expected[i].sB.v.y, kTol);
+            EXPECT_NEAR(actual[i].sA.w, expected[i].sA.w, kTol);
+            EXPECT_NEAR(actual[i].sB.w, expected[i].sB.w, kTol);
+        }
+    }
+}
+
+TEST(JointSimdParity, MixedSpringResponsesPrepareTheSameCoefficients) {
+    World scalarWorld, batchWorld;
+    SpringJoint* scalar[4];
+    SpringJoint* batch[4];
+    const float hz[] = {1.5f, 1.5f, 25.f, 1.5f};
+    const float damping[] = {0.f, 0.08f, 0.08f, -0.01f};
+    const float stretch[] = {0.001f, 0.2f, 0.01f, 0.001f};
+    for (int lane = 0; lane < 4; ++lane) {
+        scalar[lane] = createSpringPair(scalarWorld, 20 * lane + 1, hz[lane], 0, 0);
+        batch[lane] = createSpringPair(batchWorld, 20 * lane + 1, hz[lane], 0, 0);
+        for (auto* spring : {scalar[lane], batch[lane]}) {
+            spring->setDampingRatio(damping[lane]);
+            spring->setLength(2.f - stretch[lane]);
+        }
+        scalar[lane]->preSolve(kDt);
+    }
+    SpringJoint::preSolveSIMD(batch, kDt);
+    const auto expected = SpringJoint::packCoefficients(scalar);
+    const auto actual = SpringJoint::packCoefficients(batch);
+    for (auto member : {&SpringJoint::BatchCoefficients::gamma, &SpringJoint::BatchCoefficients::bias,
+                        &SpringJoint::BatchCoefficients::mass}) {
+        float a[4], b[4];
+        v128_store_f32(a, expected.*member);
+        v128_store_f32(b, actual.*member);
+        for (int lane = 0; lane < 4; ++lane) EXPECT_NEAR(a[lane], b[lane], kTol) << "lane " << lane;
     }
 }

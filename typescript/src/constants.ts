@@ -82,6 +82,7 @@ export const HAS_AABB_COLLISION = 0x1;
 export const HAS_PHYSICAL_COLLISION = 0x2;
 export const IS_SLEEPING = 0x4;
 export const HAS_FIXED_MASS = 0x8;
+export const HAS_AERODYNAMICS = 0x20;
 export const WANTS_EVENTS = 0x10;
 
 export const EVENT_TYPES = {

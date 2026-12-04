@@ -36,7 +36,7 @@ await gearbox.init({
 		return {};
 	},
 });
-const { navArenaExample, navArenaState: S } = await import(pathToFileURL(outFile).href);
+const { navArenaExample, navArenaState: S, doorTrialsExample, startDoorwayTrial } = await import(pathToFileURL(outFile).href);
 
 const seconds = Number(process.argv[2] ?? 90);
 const seeds = process.argv.slice(3).map(Number);
@@ -105,6 +105,81 @@ for (const seed of seeds) {
 	if (wallHits > 0) fail(`seed ${seed}: ${wallHits} bot-ticks deep inside a wall`);
 	navArenaExample.cleanup(world);
 	world.destroy?.();
+}
+function runDoorway(yielding) {
+	const world = gearbox.createWorld();
+	doorTrialsExample.init(world);
+	if (!yielding) startDoorwayTrial(world, false);
+	if (S.bots.length !== 6) fail("expected two queues of three");
+	const records = S.bots.map(({goal,body}) => ({
+		goal:{...goal}, sign:Math.sign(goal.x-body.x), best:body.x, idle:0, stall:0,
+		extreme:body.x, direction:0, reversals:0, crossed:false,
+	}));
+	const order = [];
+	let ticks = 0, worstOverlap = 0;
+	for (; ticks < 1800 && S.totalArrivals < S.bots.length; ticks++) {
+		world.step();
+		doorTrialsExample.tick(world,1/60);
+		for (const [i,b] of S.bots.entries()) {
+			const r=records[i], x=b.body.x, y=b.body.y;
+			if (!r.crossed && (x-16)*r.sign>0) {
+				r.crossed=true;
+				order.push(i);
+				if (Math.abs(y-10)>0.55-BOT_R+0.04) fail("agent crossed outside the clear doorway");
+			}
+			for (const other of S.bots.slice(i+1))
+				worstOverlap=Math.max(worstOverlap,2*BOT_R-Math.hypot(x-other.body.x,y-other.body.y));
+			if (b.arrivals) continue;
+			// Count a stall until the body advances another 10 cm toward its original side-to-side goal.
+			if ((x-r.best)*r.sign>0.1) {r.best=x;r.idle=0;}
+			else r.stall=Math.max(r.stall,++r.idle);
+			const delta=x-r.extreme;
+			if (r.direction && delta*r.direction>=0) r.extreme=x;
+			else if (Math.abs(delta)>0.1) {
+				if(r.direction) r.reversals++;
+				r.direction=Math.sign(delta);r.extreme=x;
+			}
+		}
+	}
+	const stall=Math.max(...records.map(r=>r.stall))/60;
+	const reversals=records.reduce((sum,r)=>sum+r.reversals,0);
+	for(const [i,b] of S.bots.entries()){
+		const goal=records[i].goal;
+		if(b.goal.x!==goal.x || b.goal.y!==goal.y) fail("doorway goal changed");
+		if(yielding && (!records[i].crossed || b.arrivals!==1 || Math.hypot(b.body.x-goal.x,b.body.y-goal.y)>0.35)) fail("agent missed assigned destination");
+	}
+	if(yielding && (order[0]!==0 || stall>6 || reversals>S.bots.length || worstOverlap>0.05))
+		fail("doorway priority, progress, or contact regression");
+	console.log(`doorway: three per side, yielding=${yielding}: ${S.totalArrivals}/${S.bots.length} arrived at ${(ticks/60).toFixed(2)}s; longest stall ${stall.toFixed(2)}s; ${reversals} reversals`);
+	navArenaExample.cleanup(world);
+	world.destroy();
+}
+for (const yielding of [true,false]) runDoorway(yielding);
+// Displace a bot after planning and clear the other traffic so only wall recovery is measured.
+for (const side of [-1, 1]) {
+	const world = gearbox.createWorld();
+	startDoorwayTrial(world, false);
+	world.step();
+	doorTrialsExample.tick(world, 1/60);
+	const bot = S.bots[side < 0 ? 0 : 1];
+	for (const other of S.bots) if (other !== bot) world.removeBody(other.body);
+	S.bots = [bot];
+	const goal = {...bot.goal};
+	bot.body.x = 16 + side * 0.81;
+	bot.body.y = 10 + side * 1.6;
+	let crossed = false;
+	for (let tick=0; tick<600 && !bot.arrivals; tick++) {
+		world.step();
+		doorTrialsExample.tick(world, 1/60);
+		if (!crossed && (bot.body.x-16)*side < 0) {
+			crossed = true;
+			if (Math.abs(bot.body.y-10)>0.29) fail("displaced bot crossed through the wall");
+		}
+	}
+	if (!crossed || bot.arrivals!==1 || Math.hypot(bot.body.x-goal.x,bot.body.y-goal.y)>0.35)
+		fail(`displaced bot on side ${side} failed to recover to its assigned goal`);
+	doorTrialsExample.cleanup(world);
+	world.destroy();
 }
 fs.rmSync(outFile, { force: true });
 if (failures) {

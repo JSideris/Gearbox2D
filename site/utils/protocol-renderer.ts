@@ -27,7 +27,7 @@ export class ProtocolRenderer {
 		this.zoom = Math.min(this.zoom, this.canvas.width / (width * ANIMSCALE));
 	}
 
-	render(frame: DebugFrame) {
+	render(frame: DebugFrame, overlay?: (ctx: CanvasRenderingContext2D, state: any) => void, state?: any) {
 		this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 		this.ctx.save();
 		this.ctx.translate(this.offsetX, this.offsetY);
@@ -41,6 +41,10 @@ export class ProtocolRenderer {
 			this.drawJoint(joint);
 		}
 
+		if (overlay) {
+			this.ctx.scale(ANIMSCALE, ANIMSCALE);
+			overlay(this.ctx, state);
+		}
 		this.ctx.restore();
 	}
 
@@ -145,11 +149,29 @@ export class ProtocolRenderer {
 
 	private drawJoint(joint: DebugJoint) {
 		this.ctx.save();
-		this.ctx.strokeStyle = "#4ade80";
-		this.ctx.setLineDash([2, 2]);
+		const ax = joint.anchorA.x * ANIMSCALE;
+		const ay = joint.anchorA.y * ANIMSCALE;
+		const dx = joint.anchorB.x * ANIMSCALE - ax;
+		const dy = joint.anchorB.y * ANIMSCALE - ay;
 		this.ctx.beginPath();
-		this.ctx.moveTo(joint.anchorA.x * ANIMSCALE, joint.anchorA.y * ANIMSCALE);
-		this.ctx.lineTo(joint.anchorB.x * ANIMSCALE, joint.anchorB.y * ANIMSCALE);
+		this.ctx.moveTo(ax, ay);
+		if (joint.type === JointType.SPRING) {
+			// Fewer turns on short screen-space spans keep adjacent coils distinguishable.
+			const pixels = Math.hypot(dx, dy) * this.zoom;
+			const turns = Math.max(1, Math.min(5, Math.floor(pixels / 5)));
+			this.ctx.strokeStyle = joint.color ?? "#cbd5e1";
+			this.ctx.lineWidth = 1.1 / this.zoom;
+			this.ctx.lineJoin = "round";
+			for (let i = 0; i < 2 * turns; i++) {
+				const t = 0.2 + (0.6 * (i + 0.5)) / (2 * turns);
+				const side = (i % 2 ? 1 : -1) * Math.min(0.15, 3 / Math.max(1, pixels));
+				this.ctx.lineTo(ax + t * dx - side * dy, ay + t * dy + side * dx);
+			}
+		} else {
+			this.ctx.strokeStyle = "#4ade80";
+			this.ctx.setLineDash([2, 2]);
+		}
+		this.ctx.lineTo(ax + dx, ay + dy);
 		this.ctx.stroke();
 		this.ctx.restore();
 	}

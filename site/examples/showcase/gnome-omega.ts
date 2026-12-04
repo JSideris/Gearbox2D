@@ -12,10 +12,9 @@ export const gnomeOmegaExample = new Example({
 		"### Features",
 		"- **Stationary Crankshaft**: A fixed pivot point (red) offset from the center.",
 		"- **Rotating Crankcase**: The main grey hub that carries the cylinders.",
-		"- **Weld Constraints**: Cylinders are 'welded' to the hub using a combination of `HingeJoint` and `DistanceJoint` for maximum stability.",
+		"- **Weld Constraints**: Cylinders are 'welded' to the hub using a combination of `HingeJoint` and `DistanceJoint` at opposite ends of each wall.",
 		"- **Reciprocating Motion**: Pistons and connecting rods are synchronized via `HingeJoint` constraints.",
 		"- **Collision Masks**: Bitwise filtering ensures pistons only interact with their respective cylinder walls.",
-		"Click **Reset** if the simulation becomes unstable due to extreme angular velocities.",
 	].join("\n\n"),
 	onInit: (world) => {
 		world.clear();
@@ -107,7 +106,7 @@ export const gnomeOmegaExample = new Example({
 			const wallWidth = 0.28;
 			const wallHeight = 2.5;
 			const wallGap = 1.0; // Distance between wall CENTERS
-			// Inner gap = wallGap - wallWidth = 1.0 - 0.2 = 0.8
+			// Inner gap = wallGap - wallWidth = 0.72
 
 			const createWall = (side) => {
 				const wallX = cx + cos * wallDist + -sin * ((side * wallGap) / 2);
@@ -135,8 +134,7 @@ export const gnomeOmegaExample = new Example({
 				});
 
 				// Weld wall to hub using one hinge and one distance joint.
-				// Using a distance joint instead of a second hinge avoids over-constraining the system,
-				// which significantly improves stability.
+				// The zero-length distance joint pins the other end, preventing relative rotation.
 				const wAnchor1 = wall.localToWorld({ x: 0, y: -wallHeight / 2 });
 				const wAnchor2 = wall.localToWorld({ x: 0, y: wallHeight / 2 });
 				world.createHingeJoint(engineHub, wall, { id: nextId++, worldAnchor: wAnchor1 });
@@ -166,7 +164,7 @@ export const gnomeOmegaExample = new Example({
 				id: pistonId,
 				shape: gearbox.shapes.BOX,
 				width: 0.7,
-				height: 1.0, // Piston width (0.7) is now less than inner gap (0.8)
+				height: 1.0,
 				categoryBits: CAT_PISTON,
 				maskBits: CAT_CYLINDER, // Only collide with cylinder walls
 				restitution: 0,

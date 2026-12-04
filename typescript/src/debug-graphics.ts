@@ -31,7 +31,9 @@ export interface DebugLabel {
 export class DebugGraphics {
 	debugWorld: World | null = null;
 	debugFrameTime: number = 0;
-	animFrame: number | null = 0;
+	animFrame: number | null = null;
+	/** Set before enabling graphics when the host calls drawFrame before drawing overlays. */
+	autoAnimate = true;
 	debugFps: number = 0;
 	ctx: CanvasRenderingContext2D | null = null;
 	canvas: HTMLCanvasElement | null = null;
@@ -73,13 +75,13 @@ export class DebugGraphics {
 		this.syncSize();
 		this.resizeObserver = new ResizeObserver(() => this.syncSize());
 		this.resizeObserver.observe(canvas);
-		this.animFrame = requestAnimationFrame(() => this.animate());
+		if (this.autoAnimate) this.animFrame = requestAnimationFrame(() => this.animate());
 	}
 
 	disableDebugGraphics() {
 		this.ctx = null;
 		this.debugWorld = null;
-		if (this.animFrame) cancelAnimationFrame(this.animFrame);
+		if (this.animFrame !== null) cancelAnimationFrame(this.animFrame);
 		this.animFrame = null;
 		if (this.resizeObserver) {
 			this.resizeObserver.disconnect();
@@ -516,6 +518,11 @@ export class DebugGraphics {
 	}
 
 	private animate() {
+		this.drawFrame();
+		this.animFrame = requestAnimationFrame(() => this.animate());
+	}
+
+	drawFrame() {
 		if (!this.ctx || !this.canvas || !this.debugWorld) return;
 		let now = Date.now();
 		this.debugFrameTime = now - this.lastTick;
@@ -546,7 +553,6 @@ export class DebugGraphics {
 
 		this.ctx.restore();
 		this.drawLabels();
-		this.animFrame = requestAnimationFrame(() => this.animate());
 	}
 
 	private drawLabels() {

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <array>
 #include "world.h"
 #include "body.h"
 #include "fixture.h"
@@ -123,5 +124,80 @@ TEST(CollisionSolverTest, RotatingLinkApproachesPulleyOnlyOnClosingSwing) {
             world.getBody(2)->setAngularVelocity(spin);
             EXPECT_EQ(solver.solve(a, b, world.getTimeStep()), spin < 0) << "spin " << spin;
         }
+    }
+}
+
+TEST(CollisionSolverTest, RotatingBoxReachesSupportWithOnlyItsClosingCorner) {
+    constexpr float dt = 1.f / 60.f;
+    for (const float offset : {0.f, 2.f}) {
+        World world;
+        auto slab = createSimpleOptions(0, 0, ObjectShape::BOX, 1);
+        slab["width"] = 6.f;
+        slab["height"] = 0.5f;
+        slab["localX"] = offset;
+        emscripten_val body;
+        body["type"] = (int)ObjectType::DYNAMIC_OBJECT;
+        world.createBody(1, body);
+        if (offset != 0.f) {
+            auto counterweight = slab;
+            counterweight["localX"] = -offset;
+            world.createFixture(1, 10, counterweight, false);
+        }
+        const int moving = world.createFixture(1, 11, slab, true);
+        ASSERT_NEAR(world.getBody(1)->getX(), 0.f, 1e-6f);
+        auto support = createSimpleOptions(offset + 2.5f, 0.6f, ObjectShape::AABB, 1);
+        support["height"] = 0.5f;
+        support["type"] = (int)ObjectType::FIXED_OBJECT;
+        world.createBody(2, support);
+        const int fixed = world.getBody(2)->fixtures.front()->worldIndex;
+        CollisionSolver solver(world);
+        for (bool reversed : {false, true}) {
+            for (float spin : {-4.f, 0.f, 4.f}) {
+                world.getBody(1)->setAngularVelocity(spin);
+                solver.clear();
+                ASSERT_EQ(solver.solve(reversed ? fixed : moving, reversed ? moving : fixed, dt), spin > 0);
+                for (const auto& c : solver.collisions) {
+                    EXPECT_LT(c.penetrationDepth, 0.f);
+                    EXPECT_LT(c.relativeVelocity.dot(c.normal) * dt, c.penetrationDepth);
+                    // Rotation is about the body origin, including the fixture offset.
+                    EXPECT_NEAR(std::abs(c.relativeVelocity.y), spin * c.contactPoint.x, 1e-5f);
+                }
+            }
+        }
+    }
+}
+
+TEST(CollisionSolverTest, BoxSupportEndpointsKeepTheirIdentityAcrossSmallSlides) {
+    World world;
+    auto lower = createSimpleOptions(0, 0, ObjectShape::BOX, 1);
+    auto upper = createSimpleOptions(0, 0.99f, ObjectShape::BOX, 1);
+    world.createBody(1, lower);
+    world.createBody(2, upper);
+    CollisionSolver solver(world);
+    auto endpointIds = [&](float offset, bool reverse) {
+        world.getBody(2)->setX(offset);
+        solver.clear();
+        solver.solve(reverse ? 1 : 0, reverse ? 0 : 1, world.getTimeStep());
+        std::array<uint32_t, 2> ids{};
+        EXPECT_EQ(solver.collisions.size(), 2u);
+        for (const auto& point : solver.collisions) {
+            ids[point.contactPoint.x > 0.f] = point.id.key;
+        }
+        return ids;
+    };
+    const auto initial = endpointIds(-0.001f, false);
+    EXPECT_NE(initial[0], initial[1]);
+    EXPECT_EQ(initial, endpointIds(0.001f, false));
+    EXPECT_EQ(initial, endpointIds(0.001f, true));
+    // A small tilt can put the minimum separating axis on the other box.
+    world.getBody(2)->setRotation(0.002f);
+    EXPECT_EQ(initial, endpointIds(-0.01f, false));
+    EXPECT_EQ(initial, endpointIds(0.01f, true));
+    // The opposite signed faces are a new support patch.
+    world.getBody(2)->setY(-0.99f);
+    const auto opposite = endpointIds(0.01f, false);
+    for (auto key : opposite) {
+        EXPECT_NE(key, initial[0]);
+        EXPECT_NE(key, initial[1]);
     }
 }

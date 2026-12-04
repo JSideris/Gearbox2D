@@ -1,7 +1,5 @@
 # Gearbox2D - High-Speed 2D Physics Engine
 
-**⚠️ WORK IN PROGRESS (Beta)** - *Gearbox2D is currently in active development. APIs are subject to change.*
-
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
 ## Why Gearbox2D?
@@ -55,12 +53,15 @@ Check out [Your First Simulation](docs/first-simulation.md) for a full, copy-pas
 - [Installation](docs/installation.md) - NPM, CDN, and WebAssembly requirements.
 - [Your First Simulation](docs/first-simulation.md) - Build a falling box demo.
 - [Spatial Queries](docs/interaction-queries.md) - Picking, raycasts, area searches, and batched queries.
+- [Wind and drag](docs/objects-properties.md#aerodynamics) - Set `aerodynamics: true` to generate drag from a body’s exposed outline.
 - [Navigation](docs/navigation.md) - Grid setup, obstacles, and path requests.
 - [Development Guide](docs/development.md) - How to build from source and contribute.
 
+Try [Quarry Drop](https://jsideris.github.io/Gearbox2D/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
+
 ## Project Status & Roadmap
 
-Gearbox2D is currently in **Beta**. It's performant and stable, and ready for production use, but is still a WIP and will be receiving considerable updates over coming months to get it to something I am willing to refer to as "v1". The [project roadmap](plan.md) lists active work in priority order and the use cases that would justify future features.
+The next release will mark the Gearbox2D launch. See the [project roadmap](plan.md) for completed features and future work.
 
 ## Contributing
 

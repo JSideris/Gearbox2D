@@ -452,3 +452,26 @@ TEST(BvhTest, PropertyPropagation) {
     // Static should be gone if n3 was the only static object
     EXPECT_FALSE((root->aggregated.containsUserCategories & CATEGORY_STATIC) != 0);
 }
+
+TEST(BvhTest, RefitReopensSeparatedBranchesAndKeepsPersistentPairs) {
+    Bvh tree;
+    BvhNode* moving = nullptr;
+    for (int i = 0; i < 16; ++i) {
+        auto* leaf = tree.insert(createAabb(4.f * i, 0, 4.f * i + 1, 1),
+                                 reinterpret_cast<void*>(intptr_t(i + 1)));
+        if (i == 15) moving = leaf;
+    }
+    for (int i = 0; i < 2; ++i) {
+        tree.detectCollisions();
+        ASSERT_TRUE(tree.collisionPairs.empty());
+    }
+    const CollisionProperties properties = moving->properties;
+    moving = tree.updateLeaf(moving, createAabb(0, 0, 1, 1), properties);
+    for (int i = 0; i < 2; ++i) {
+        tree.detectCollisions();
+        ASSERT_EQ(tree.collisionPairs.size(), 1u);
+    }
+    tree.remove(moving);
+    tree.detectCollisions();
+    EXPECT_TRUE(tree.collisionPairs.empty());
+}

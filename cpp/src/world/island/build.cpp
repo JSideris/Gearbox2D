@@ -20,16 +20,21 @@
 // Batching reduces dispatch overhead for uniform small jobs. Keep mixed-size
 // workloads individually schedulable so a long solve can occupy its own worker.
 template<class Solve>
-static void dispatchIslandBatches(ThreadPool& pool, std::vector<Island>& islands, bool allSmall, Solve solve) {
-    constexpr size_t maxBatch = 16;
-    const size_t workers = pool.workerCount();
-    const size_t batchSize = allSmall ? std::min(maxBatch, 1 + (islands.size() - 1) / workers) : 1;
-    for (size_t first = 0; first < islands.size();) {
-        const size_t end = std::min(islands.size(), first + batchSize);
-        pool.enqueue([&islands, solve, first, end] {
-            for (size_t i = first; i < end; ++i) solve(islands[i]);
-        });
-        first = end;
+static void dispatchIslandBatches(ThreadPool& pool, std::vector<Island>& islands, size_t batchSize, Solve solve) {
+    // The caller owns these ranges through the barrier and can solve the
+    // last range while workers handle the earlier ones.
+    auto run = [&](size_t first, size_t end) {
+        for (size_t i = first; i < end; ++i) solve(islands[i]);
+    };
+    const size_t last = batchSize > 1 ? ((islands.size() - 1) / batchSize) * batchSize : islands.size();
+    try {
+        for (size_t first = 0; first < last; first += batchSize) {
+            pool.enqueueJob([&run, first, batchSize] { run(first, first + batchSize); });
+        }
+        run(last, islands.size());
+    } catch (...) {
+        pool.wait();
+        throw;
     }
     pool.wait();
 }
@@ -72,6 +77,82 @@ static void findLoadSupport(Island& island, Body* middle, Body* heavy, ContactCo
     pair.effectiveMass = 1.f / (best + heavy->getInverseMass()
                               + heavy->getInverseInertia() * pair.loadAngular * pair.loadAngular);
     island.loadPairs.push_back(pair);
+}
+
+// Each link joins two normal rows whose impulses nearly cancel on their
+// common body. A branch ends the series, as its load can take another route.
+static bool linkSupport(Body* middle, Body* upper, ContactConstraint* load,
+                        const std::vector<ContactConstraint*>& neighbors, Vec2 gravity) {
+    if (neighbors.size() != 4 || !load->loadedFace || load->depth <= 0.f || load->bias != 0.f ||
+        upper->type != ObjectType::DYNAMIC_OBJECT || middle->type != ObjectType::DYNAMIC_OBJECT) return false;
+    const bool middleIsA = load->a == middle;
+    const Vec2 down = middleIsA ? -load->normal : load->normal;
+    const float normalLoad = down.dot(gravity);
+    if (normalLoad <= 0.f || std::abs(down.cross(gravity)) > load->staticFriction * normalLoad) return false;
+
+    const float moment = (middleIsA ? load->rA : load->rB).cross(down);
+    const float im = middle->getInverseMass(), ii = middle->getInverseInertia();
+    float best = im;
+    for (ContactConstraint* candidate : neighbors) {
+        const bool isA = candidate->a == middle;
+        Body* lower = isA ? candidate->b : candidate->a;
+        if (lower == upper || lower->type == ObjectType::KINEMATIC_OBJECT ||
+            !candidate->loadedFace || candidate->depth <= 0.f || candidate->bias != 0.f) continue;
+        const Vec2 up = isA ? -candidate->normal : candidate->normal;
+        const float supportedLoad = -up.dot(gravity);
+        if (supportedLoad <= 0.f || std::abs(up.cross(gravity)) > candidate->staticFriction * supportedLoad) continue;
+        const float torque = moment + (isA ? candidate->rA : candidate->rB).cross(up);
+        const float residual = im * (down + up).magnitudeSquared() + ii * torque * torque;
+        if (residual < best) {
+            best = residual;
+            load->nextSupport = candidate;
+        }
+    }
+    if (!load->nextSupport) return false;
+    ++load->nextSupport->incomingLinks;
+    return true;
+}
+
+static void prepareSupportPaths(Island& island, const std::vector<SolverData>& bodies, Vec2 gravity) {
+    for (ContactConstraint* first : island.contacts) {
+        if (!first->nextSupport || first->incomingLinks == 1) continue;
+        const size_t begin = island.supportRows.size();
+        Body* upper = first->normal.dot(gravity) > 0.f ? first->a : first->b;
+        ContactConstraint* row = first;
+        Vec2 incoming;
+        float incomingMoment = 0.f, inverseMass = 0.f, weight = 0.f;
+        while (row) {
+            const bool upperIsA = row->a == upper;
+            Body* lower = upperIsA ? row->b : row->a;
+            const auto& body = bodies[upper->worldIndex];
+            if (body.im <= 0.f) {
+                island.supportRows.resize(begin);
+                break;
+            }
+            weight += 1.f / body.im;
+            const Vec2 outgoing = row->normal * (upperIsA ? weight : -weight);
+            const Vec2 axis = incoming - outgoing;
+            const float moment = incomingMoment - (upperIsA ? row->rA : row->rB).cross(outgoing);
+            inverseMass += axis.magnitudeSquared() * body.im + moment * moment * body.iI;
+            island.supportRows.push_back({row, upper->worldIndex, axis, moment, weight});
+            if (lower->type == ObjectType::FIXED_OBJECT) {
+                if (std::isfinite(inverseMass) && inverseMass > 0.f) {
+                    island.supportPaths.push_back({begin, island.supportRows.size(), 1.f / inverseMass});
+                } else {
+                    island.supportRows.resize(begin);
+                }
+                break;
+            }
+            incoming = outgoing;
+            incomingMoment = (upperIsA ? row->rB : row->rA).cross(outgoing);
+            upper = lower;
+            row = row->nextSupport;
+            if (!row || (row->nextSupport && row->incomingLinks != 1)) {
+                island.supportRows.resize(begin);
+                break;
+            }
+        }
+    }
 }
 
 static float fixtureCircleRadius(Body* body) {
@@ -392,16 +473,53 @@ static bool bodyHasOnlyFixedPendulumRods(Body* body) {
     return hasDistance;
 }
 
-void World::_buildAndProcessIslands(float dt, int substepIndex) {
+#ifdef GEARBOX_MT
+// A cut is legal only after the last use of every preceding endpoint, on a
+// four-row boundary. Each worker then sees exactly the original SIMD groups
+// and warm-start write order for all bodies it owns.
+void World::planSpringWork(const std::vector<Island>& islands) {
+    if (islands.size() < 2 || springJoints.size() < 128 || springJoints.size() != jointsMap.size()) return;
+    std::vector<size_t> lastUse(bodiesList.size());
+    for (size_t i = 0; i < springJoints.size(); ++i) {
+        lastUse[springJoints[i]->bodyA->worldIndex] = i;
+        lastUse[springJoints[i]->bodyB->worldIndex] = i;
+    }
+    const size_t grain = (springJoints.size() + threadPool->workerCount()) / (threadPool->workerCount() + 1);
+    size_t begin = 0, last = 0;
+    for (size_t i = 0; i < springJoints.size(); ++i) {
+        last = std::max({last, lastUse[springJoints[i]->bodyA->worldIndex],
+                         lastUse[springJoints[i]->bodyB->worldIndex]});
+        if (last == i && (i + 1) % 4 == 0 && i + 1 - begin >= grain) {
+            springWork.push_back({begin, i + 1, {}});
+            begin = i + 1;
+        }
+    }
+    if (begin < springJoints.size()) springWork.push_back({begin, springJoints.size(), {}});
+    // A long indivisible chain monopolizes its worker during both preparation
+    // and solving. Preserve independent velocity dispatch for these worlds.
+    if (springWork.size() < 2 || std::any_of(islands.begin(), islands.end(),
+            [grain](const Island& island) { return island.joints.size() > 2 * grain; })) {
+        springWork.clear();
+        return;
+    }
+    for (size_t i = 0; i < islands.size(); ++i) {
+        size_t task = i % springWork.size();
+        if (!islands[i].joints.empty()) {
+            const size_t row = lastUse[islands[i].joints.front()->bodyA->worldIndex];
+            task = std::upper_bound(springWork.begin(), springWork.end(), row,
+                [](size_t j, const SpringWorkRange& r) { return j < r.end; }) - springWork.begin();
+        }
+        springWork[task].islands.push_back(i);
+    }
+}
+#endif
+
+void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRound) {
     int bodyCount = bodiesList.size();
-    std::vector<bool> visited(bodyCount, false);
+    std::vector<uint64_t> colorMasks;
+    std::vector<bool> visited;
     std::vector<Body*> stack;
 
-    // Reset joint inIsland flags
-    for (auto& pair : jointsMap) {
-        pair.second->inIsland = false;
-    }
-    
     // 1. Generate all contact constraints first, so we can follow them in DFS
     contactConstraints.clear();
 
@@ -451,8 +569,30 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
                 }
             }
             if (bestMatchIdx != -1) {
-                c.normalImpulse = it->second.impulses[bestMatchIdx].normalImpulse;
-                c.frictionImpulse = it->second.impulses[bestMatchIdx].frictionImpulse;
+                const StoredImpulse& stored = it->second.impulses[bestMatchIdx];
+                c.normalImpulse = stored.normalImpulse;
+                if (hasFriction && c.staticFriction > 0.f) {
+                    c.frictionImpulse = stored.frictionImpulse;
+                }
+                if (it->second.count == 2 && c.frictionImpulse != 0.f) {
+                    // Both endpoints of a face resist the same slide. A large
+                    // endpoint impulse during landing is a poor prediction of
+                    // sustained shear. Learn increasing traction gradually and
+                    // release the guess immediately when the solved load falls.
+                    constexpr float tractionBlend = 0.125f;
+                    const float predicted = stored.initialFrictionImpulse +
+                        tractionBlend * (stored.frictionImpulse - stored.initialFrictionImpulse);
+                    c.frictionImpulse = std::clamp(predicted, std::min(0.f, stored.frictionImpulse),
+                                                   std::max(0.f, stored.frictionImpulse));
+                }
+            }
+        }
+        // A persistent face can carry a compressive load down either edge.
+        if (it != warmStartImpulses.end() && it->second.count == 2 && !contactConstraints.empty()) {
+            auto& previous = contactConstraints.back();
+            if (previous.fA == fA && previous.fB == fB &&
+                (it->second.impulses[0].normalImpulse > 0.f || it->second.impulses[1].normalImpulse > 0.f)) {
+                previous.loadedFace = c.loadedFace = true;
             }
         }
         contactConstraints.push_back(c);
@@ -485,82 +625,103 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
     }
 
     // 2.2 Vectorized SpringJoints
-    int sjCount = springJoints.size();
-    int sjVectorizedCount = (sjCount / 4) * 4;
-    for (int i = 0; i < sjVectorizedCount; i += 4) {
-        SpringJoint::preSolveSIMD(&springJoints[i], dt);
-    }
-    for (int i = sjVectorizedCount; i < sjCount; ++i) {
-        springJoints[i]->preSolve(dt);
-    }
+    auto prepareSprings = [&](size_t first, size_t end) {
+        size_t i = first;
+        for (; i + 3 < end; i += 4) SpringJoint::preSolveSIMD(&springJoints[i], dt);
+        for (; i < end; ++i) springJoints[i]->preSolve(dt);
+    };
+    bool fuseSprings = false;
+#ifdef GEARBOX_MT
+    fuseSprings = awakeJointGraphValid && !springWork.empty() && contactConstraints.empty() &&
+        std::all_of(bodiesList.begin(), bodiesList.end(), [](Body* b) {
+            return !b->isSleeping && b->type != ObjectType::FIXED_OBJECT;
+        });
+#endif
+    if (!fuseSprings) prepareSprings(0, springJoints.size());
 
     // 2.3 Other joints (Hinge, Gear, etc.)
-    for (auto& pair : jointsMap) {
-        Joint* j = pair.second.get();
-        // Skip if already processed
-        if (dynamic_cast<DistanceJoint*>(j) || dynamic_cast<SpringJoint*>(j)) continue;
-        j->preSolve(dt);
+    if (springJoints.size() + distanceJoints.size() < jointsMap.size()) {
+        for (auto& pair : jointsMap) {
+            Joint* j = pair.second.get();
+            // Skip if already processed
+            const auto type = j->getType();
+            if (type == JointType::DISTANCE || type == JointType::SPRING) continue;
+            j->preSolve(dt);
+        }
     }
     
     // Map bodies to their contact constraints for fast DFS
-    std::vector<std::vector<ContactConstraint*>> bodyToContacts(bodyCount);
+    bodyToContacts.resize(bodyCount);
+    for (auto& rows : bodyToContacts) rows.clear();
     for (auto& c : contactConstraints) {
         bodyToContacts[c.a->worldIndex].push_back(&c);
         bodyToContacts[c.b->worldIndex].push_back(&c);
     }
     
     // 2. DFS partitioning
-    std::vector<Island> islands;
-#ifdef GEARBOX_MT
-    bool allSmall = true;
-#endif
+    auto& islands = islandScratch;
+    bool allDynamicAwake = contactConstraints.empty();
     lastChainResidual = ChainResidualStats();
 
     // 2.1 Pre-initialize solver data for all bodies to avoid race conditions
     // when multiple islands share a static body.
-    for (int i = 0; i < bodyCount; ++i) {
-        solverBodies[i] = bodiesList[i]->getSolverData();
-        solverBodyActive[i] = 1; // Mark as initialized
-    }
-    if (pendulumPeakMechE.size() < solverBodies.size()) {
-        pendulumPeakMechE.resize(solverBodies.size(), 0.0f);
-    }
-    for (int i = 0; i < bodyCount; ++i) {
-        Body* b = bodiesList[i];
-        if (!b || b->type == ObjectType::FIXED_OBJECT || !bodyHasPendulumRod(b)) {
-            continue;
+    if (!fuseSprings) {
+        for (int i = 0; i < bodyCount; ++i) {
+            allDynamicAwake = allDynamicAwake && !bodiesList[i]->isSleeping &&
+                bodiesList[i]->type != ObjectType::FIXED_OBJECT;
+            solverBodies[i] = bodiesList[i]->getSolverData();
         }
-        SolverData& s = solverBodies[i];
-        if (s.im <= 0.0f) {
-            continue;
-        }
-        float m = 1.0f / s.im;
-        float ke = 0.5f * m * (s.v.x * s.v.x + s.v.y * s.v.y);
-        float pe = m * b->world.getGravity().magnitude() * pendulumHeightAboveRest(b);
-        float e = ke + pe;
-        int idx = b->worldIndex;
-        if (idx >= 0 && static_cast<size_t>(idx) < pendulumPeakMechE.size() && e > pendulumPeakMechE[idx]) {
-            pendulumPeakMechE[idx] = e;
+    }
+    if (!distanceJoints.empty()) {
+        for (int i = 0; i < bodyCount; ++i) {
+            Body* b = bodiesList[i];
+            if (!b || b->type == ObjectType::FIXED_OBJECT || !bodyHasPendulumRod(b)) {
+                continue;
+            }
+            SolverData& s = solverBodies[i];
+            if (s.im <= 0.0f) {
+                continue;
+            }
+            float m = 1.0f / s.im;
+            float ke = 0.5f * m * (s.v.x * s.v.x + s.v.y * s.v.y);
+            float pe = m * b->world.getGravity().magnitude() * pendulumHeightAboveRest(b);
+            float e = ke + pe;
+            pendulumPeakMechE[i] = std::max(pendulumPeakMechE[i], e);
         }
     }
 
-    std::vector<Vec2> prePgsAll(solverBodies.size());
-    for (int i = 0; i < bodyCount; ++i) {
+    // Only contact-chain maps consume pre-PGS velocities. Indices are dense
+    // over live bodies, including shared static endpoints.
+    std::vector<Vec2> prePgsAll(contactConstraints.empty() ? 0 : bodyCount);
+    for (size_t i = 0; i < prePgsAll.size(); ++i) {
         prePgsAll[i] = solverBodies[i].v;
     }
 
-    for (int i = 0; i < bodyCount; ++i) {
+    // Membership and coloring depend only on joint topology while every
+    // body is awake and dynamic and the substep has no contact constraints.
+    const bool reuseGraph = awakeJointGraphValid && allDynamicAwake;
+    size_t activeIslands = reuseGraph ? islands.size() : 0;
+    if (!reuseGraph) {
+        for (Island& island : islands) island.clear();
+        for (auto& pair : jointsMap) pair.second->inIsland = false;
+        visited.resize(bodyCount);
+    }
+
+    for (int i = 0; !reuseGraph && i < bodyCount; ++i) {
         Body* seed = bodiesList[i];
         if (visited[i] || seed->type == ObjectType::FIXED_OBJECT || seed->isSleeping) continue;
         
-        Island currentIsland;
-        currentIsland.bodies.reserve(bodyCount / 4 + 1); // Heuristic
-        currentIsland.contacts.reserve(contactConstraints.size() / 4 + 1);
-        currentIsland.joints.reserve(jointsMap.size() / 4 + 1);
-        
+        if (activeIslands == islands.size()) islands.emplace_back();
+        Island& currentIsland = islands[activeIslands++];
+
+#ifdef GEARBOX_BROWSER_BENCH
+        const size_t initialSlots = currentIsland.bodies.capacity() + currentIsland.contacts.capacity() +
+                                    currentIsland.joints.capacity();
+#endif
         stack.push_back(seed);
         visited[i] = true;
         
+        bool hasSupportLinks = false;
         while (!stack.empty()) {
             Body* b = stack.back();
             stack.pop_back();
@@ -585,6 +746,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
                 if (otherIM > 0 && c->depth >= 0 && solverBodies[b->worldIndex].im > velocityIterations * otherIM) {
                     findLoadSupport(currentIsland, b, other, c, bodyToContacts[b->worldIndex]);
                 }
+                hasSupportLinks |= linkSupport(b, other, c, bodyToContacts[b->worldIndex], gravity);
                 if (other->type != ObjectType::FIXED_OBJECT && !visited[other->worldIndex]) {
                     visited[other->worldIndex] = true;
                     stack.push_back(other);
@@ -612,8 +774,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
                 int count = 0;
                 bodies[count++] = j->bodyA;
                 bodies[count++] = j->bodyB;
-                GearJoint* gear = dynamic_cast<GearJoint*>(j);
-                if (gear) {
+                if (j->getType() == JointType::GEAR) {
+                    auto* gear = static_cast<GearJoint*>(j);
                     bodies[count++] = gear->joint1->bodyA;
                     bodies[count++] = gear->joint1->bodyB;
                     bodies[count++] = gear->joint2->bodyA;
@@ -631,15 +793,47 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
         }
         
         if (!currentIsland.bodies.empty()) {
-#ifdef GEARBOX_MT
-            allSmall = allSmall && currentIsland.bodies.size() <= 4 &&
-                       currentIsland.contacts.size() + currentIsland.joints.size() <= 4;
+
+#ifdef GEARBOX_BROWSER_BENCH
+            const size_t slots = currentIsland.bodies.capacity() + currentIsland.contacts.capacity() +
+                                 currentIsland.joints.capacity();
+            benchIslandMemberSlots += slots;
+            benchIslandsThatGrew += slots > initialSlots;
 #endif
-            _colorIsland(currentIsland);
-            islands.push_back(std::move(currentIsland));
+            if (hasSupportLinks) prepareSupportPaths(currentIsland, solverBodies, gravity);
+            _colorIsland(currentIsland, colorMasks);
         }
     }
     
+    islands.resize(activeIslands);
+    if (activeIslands < islands.capacity() / 4) islands.shrink_to_fit();
+
+    for (Island& island : islands) island.canSleep = false;
+#ifdef GEARBOX_MT
+    if (!reuseGraph) {
+        springWork.clear();
+        if (allDynamicAwake) planSpringWork(islands);
+    }
+    if (!reuseGraph && islands.size() > 1) {
+        const size_t workers = threadPool->workerCount();
+        bool allSmall = true;
+        size_t minWork = SIZE_MAX, maxWork = 0;
+        for (const Island& island : islands) {
+            const size_t rows = island.contacts.size() + island.joints.size();
+            const size_t work = rows + island.bodies.size();
+            allSmall &= rows <= 4 && island.bodies.size() <= 4;
+            minWork = std::min(minWork, work);
+            maxWork = std::max(maxWork, work);
+        }
+        positionBatchSize = allSmall ? std::min<size_t>(16, (islands.size() + workers - 1) / workers) : 1;
+        velocityBatchSize = positionBatchSize;
+        // Keep skewed islands individually schedulable. Two ranges per worker
+        // leave a second job available if worker scheduling is uneven.
+        if (!allSmall && allDynamicAwake && maxWork <= 2 * minWork) {
+            velocityBatchSize = std::min<size_t>(16, (islands.size() + 2 * workers - 1) / (2 * workers));
+        }
+    }
+#endif
     // 3. Process the islands
     if (!islands.empty()) {
         // --- Velocity Pass ---
@@ -647,9 +841,30 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
             _solveIslandVelocity(islands[0], dt, substepIndex, prePgsAll);
         } else {
 #ifdef GEARBOX_MT
-            dispatchIslandBatches(*threadPool, islands, allSmall, [&](Island& island) {
-                _solveIslandVelocity(island, dt, substepIndex, prePgsAll);
-            });
+            if (fuseSprings) {
+                auto run = [&](const SpringWorkRange& work) {
+                    prepareSprings(work.begin, work.end);
+                    for (size_t index : work.islands) {
+                        Island& island = islands[index];
+                        for (Body* b : island.bodies) solverBodies[b->worldIndex] = b->getSolverData();
+                        _solveIslandVelocity(island, dt, substepIndex, prePgsAll);
+                    }
+                };
+                try {
+                    for (size_t i = 0; i + 1 < springWork.size(); ++i) {
+                        threadPool->enqueueJob([&, i] { run(springWork[i]); });
+                    }
+                    run(springWork.back());
+                } catch (...) {
+                    threadPool->wait();
+                    throw;
+                }
+                threadPool->wait();
+            } else {
+                dispatchIslandBatches(*threadPool, islands, velocityBatchSize, [&](Island& island) {
+                    _solveIslandVelocity(island, dt, substepIndex, prePgsAll);
+                });
+            }
 #else
             for (auto& isl : islands) {
                 _solveIslandVelocity(isl, dt, substepIndex, prePgsAll);
@@ -658,7 +873,9 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
         }
 
         ChainResidualStats agg;
+        bool canFormPack = !distanceJoints.empty();
         for (const Island& isl : islands) {
+            canFormPack |= isl.contacts.size() >= 2;
             agg.pathCount += isl.chainPathCount;
             agg.eligibleContactCount += isl.chainEligibleContactCount;
             if (isl.chainMaxApproachingVn > agg.maxApproachingVn) {
@@ -669,8 +886,9 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
             agg.reprojectedJointCount += isl.chainPassReprojectedJointCount;
         }
         lastChainResidual = agg;
-        _applyWorldPendulumPackChainMap(prePgsAll);
-        {
+        // Disjoint one-edge islands without rods cannot form an extended path.
+        if (canFormPack) _applyWorldPendulumPackChainMap(prePgsAll);
+        if (!distanceJoints.empty()) {
             std::unordered_set<Body*> contacted;
             for (ContactConstraint& c : contactConstraints) {
                 if (!c.inIsland || c.depth < 0.0f) {
@@ -699,10 +917,14 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
             }
             lastChainResidual.reprojectedJointCount += snapped;
         }
-        for (Body* b : bodiesList) {
-            if (b && b->type != ObjectType::FIXED_OBJECT &&
-                b->worldIndex >= 0 && static_cast<size_t>(b->worldIndex) < solverBodies.size()) {
-                b->setSolverData(solverBodies[b->worldIndex]);
+        // Islands already published their velocities. Only the world contact
+        // map and pendulum projection can subsequently change solver data.
+        if (!contactConstraints.empty() || !distanceJoints.empty()) {
+            for (Body* b : bodiesList) {
+                if (b && b->type != ObjectType::FIXED_OBJECT &&
+                    b->worldIndex >= 0 && static_cast<size_t>(b->worldIndex) < solverBodies.size()) {
+                    b->setSolverData(solverBodies[b->worldIndex]);
+                }
             }
         }
 
@@ -723,18 +945,26 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
         _doIntegratePositionsSIMD(dt);
 
         // --- Position Correction Pass ---
-        if (islands.size() == 1) {
-            _solveIslandPosition(islands[0], dt, substepIndex);
-        } else {
+        // Soft springs apply their correction in velocity space. The position
+        // pass still visits each island for sleep bookkeeping.
+        const bool onlySoftSprings = contactConstraints.empty() && springJoints.size() == jointsMap.size() &&
+            std::all_of(springJoints.begin(), springJoints.end(), [](const SpringJoint* joint) {
+                return joint->frequencyHz > 0.0f;
+            });
+        if (onlySoftSprings) {
+            // Every position row in this class is empty. Sleeping is still
+            // evaluated after integration for every island.
+            for (auto& island : islands) checkIslandSleep(island, substepIndex);
+        } else
 #ifdef GEARBOX_MT
-            dispatchIslandBatches(*threadPool, islands, allSmall, [&](Island& island) {
+        if (islands.size() > 1) {
+            dispatchIslandBatches(*threadPool, islands, positionBatchSize, [&](Island& island) {
                 _solveIslandPosition(island, dt, substepIndex);
             });
-#else
-            for (auto& isl : islands) {
-                _solveIslandPosition(isl, dt, substepIndex);
-            }
+        } else
 #endif
+        {
+            for (auto& island : islands) _solveIslandPosition(island, dt, substepIndex);
         }
 
         // 4. Main-thread processing for sleeping (thread-safety for BVH)
@@ -747,9 +977,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
         }
     }
     
-    // Reset solverBodyActive for all bodies (safe now that parallel processing is done)
-    std::fill(solverBodyActive.begin(), solverBodyActive.end(), 0);
-    
+    awakeJointGraphValid = allDynamicAwake;
+
     // 4. Update warm start storage on every substep
     warmStartImpulses.clear();
     if (substepIndex == velocitySubSteps - 1) {
@@ -764,20 +993,14 @@ void World::_buildAndProcessIslands(float dt, int substepIndex) {
             resolvedImpulses[pair] += c.normalImpulse;
         }
         
-        Body* bFirst = (c.fA->id < c.fB->id) ? c.a : c.b;
-        float prFirst = bFirst->getRotation();
-        float cosFirst = std::cos(-prFirst), sinFirst = std::sin(-prFirst);
-        Vec2 rFirst_world = c.point - bFirst->getPosition();
-        Vec2 localPointFirst(rFirst_world.x * cosFirst - rFirst_world.y * sinFirst, rFirst_world.x * sinFirst + rFirst_world.y * cosFirst);
-        
         auto& data = warmStartImpulses[pair];
         if (data.count < 2) {
-            data.impulses[data.count++] = {c.id, localPointFirst, c.normalImpulse, c.frictionImpulse};
+            data.impulses[data.count++] = {c.id, c.cachedFrictionImpulse, c.normalImpulse, c.frictionImpulse};
         }
     }
     
     // 5. Re-synchronize AABBs after position correction using SIMD
     if (positionIterations > 0) {
-        _syncFixturesSIMD(dt);
+        _syncFixturesSIMD(dt, centeredRound);
     }
 }

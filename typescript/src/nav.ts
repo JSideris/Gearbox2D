@@ -34,7 +34,7 @@ export const NAV_MODE = {
 	HPA_CORRIDOR: 2,
 } as const;
 
-export const NAV_STATUS = { NO_PATH: 0, PATH: 1, NO_HIERARCHY: -2, BAD_REQUEST: -3 } as const;
+export const NAV_STATUS = { NO_PATH: 0, PATH: 1, NO_HIERARCHY: -2, BAD_REQUEST: -3, TERRAIN_UNSUPPORTED: -4 } as const;
 
 export type NavRequestOptions = {
 	mode?: number;
@@ -151,13 +151,33 @@ export class Nav {
 		this.commitBase();
 	}
 
+	/** Replaces the row-major traversal cost multipliers for all modes (finite and at least 1). Pass null to clear them. */
+	setTerrainWeights(weights: ArrayLike<number> | null): void {
+		let copy: Float64Array | null = null;
+		if (weights !== null) {
+			const cells = this.cols * this.rows;
+			if (weights.length !== cells)
+				throw new RangeError(`Nav.setTerrainWeights: expected ${cells} cells, got ${weights.length}`);
+			// Make a JS-owned copy before the native allocation can grow the WASM heap.
+			copy = new Float64Array(cells);
+			for (let i = 0; i < cells; i++) {
+				const weight = weights[i];
+				if (!Number.isFinite(weight) || weight < 1)
+					throw new RangeError(`Nav.setTerrainWeights: cell ${i} must have a finite weight of at least 1`);
+				copy[i] = weight;
+			}
+		}
+		if (!this.cpp.navSetTerrainWeights(copy))
+			throw new Error("Nav.setTerrainWeights: native grid rejected the terrain map");
+	}
+
 	/** What A* treats as static (base + tracked fixtures), as of the last sync. */
 	get blocked(): Uint8Array {
 		this.sync();
 		return this.blockedView;
 	}
 
-	/** Applies tracked-fixture moves and base changes now (findPaths does this itself). */
+	/** Applies tracked-fixture moves, terrain edits, and base changes now (findPaths does this itself). */
 	syncStatic(): void {
 		this.cpp.navSync();
 		this.sync();

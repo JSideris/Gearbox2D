@@ -1,3 +1,6 @@
+import type { BuoyancyOptions } from "./Buoyancy.js";
+import type { AerodynamicsOptions } from "./Aerodynamics.js";
+
 export interface BodyOptions {
 	id?: number;
 	type?: number;
@@ -9,6 +12,9 @@ export interface BodyOptions {
 	rs?: number;
 	mass?: number;
 	gscale?: number;
+	buoyancy?: boolean | BuoyancyOptions;
+	/** Enable automatic drag from solid fixtures with true, or supply depth and drag coefficient. */
+	aerodynamics?: boolean | AerodynamicsOptions;
 	linearDamping?: number;
 	angularDamping?: number;
 	canSleep?: boolean;
@@ -19,6 +25,7 @@ export interface BodyOptions {
 	// Initial fixture options
 	shape?: number;
 	fixtureId?: number;
+	vertices?: FixtureOptions["vertices"];
 	categoryBits?: number;
 	maskBits?: number;
 	localX?: number;

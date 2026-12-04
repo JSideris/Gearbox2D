@@ -31,6 +31,10 @@ function mockWorld() {
 			header[0]++;
 		},
 		navCommitBase: (...a: number[]) => log.push(["commit", ...a]),
+		navSetTerrainWeights: (weights: Float64Array | null) => {
+			log.push(["terrain", weights && Array.from(weights)]);
+			return true;
+		},
 		navSetDynamic: (n: number) => log.push(["set", n, ...discs.slice(0, n * 3)]),
 		findPaths: (budget: number, minSlice: number, n: number) => {
 			log.push(["findPaths", budget, minSlice, n, ...req.slice(0, n * 8), ...discs.slice(0, 3)]);
@@ -48,6 +52,23 @@ function mockWorld() {
 }
 
 describe("native nav (TS wrapper)", () => {
+	it("copies and validates terrain weights before replacing the native layer", () => {
+		const { cpp, log } = mockWorld();
+		const nav = new World(cpp).createNav({ minX: 0, minY: 0, maxX: 4, maxY: 3 });
+		const weights = new Float32Array(12).fill(1);
+		weights[5] = 2.5;
+		nav.setTerrainWeights(weights);
+		expect(log[1]).toEqual(["terrain", Array.from(weights)]);
+		expect(() => nav.setTerrainWeights([])).toThrow(RangeError);
+		for (const invalid of [0.5, NaN, Infinity]) {
+			weights[5] = invalid;
+			expect(() => nav.setTerrainWeights(weights)).toThrow(RangeError);
+		}
+		expect(log).toHaveLength(2);
+		nav.setTerrainWeights(null);
+		expect(log[2]).toEqual(["terrain", null]);
+	});
+
 	it("maps options to flags and stages requests in WASM memory until findPaths", () => {
 		const { cpp, log } = mockWorld();
 		const world = new World(cpp);

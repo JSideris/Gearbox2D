@@ -141,3 +141,26 @@ TEST(WorldTest, RemoveLastObject) {
 
 
 
+
+TEST(WorldTest, AngularOnlyInputInPartialBatchIsConsumedOnce) {
+    World world;
+    world.setGravity(0, 0);
+    world.setVelocitySubSteps(2);
+    for (int i = 0; i < 5; ++i) {
+        auto options = createWorldOptions(4.f * i, 0);
+        options.properties["angularDamping"] = 0.f;
+        options.properties["linearDamping"] = 0.f;
+        world.createBody(i + 1, options);
+    }
+    Body* body = world.getBody(5);
+    const float expected = 2.f * body->getInverseInertia();
+    world.liveBodyFloatData[GET_BODY_FDATA_INDEX(4, BODY_FDATA_NIA)] = 2.f;
+    world.step();
+    EXPECT_GT(expected, 0.f);
+    EXPECT_FLOAT_EQ(body->getAngularVelocity(), expected);
+    EXPECT_FLOAT_EQ(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(4, BODY_FDATA_NIA)], 0.f);
+    EXPECT_FLOAT_EQ(world.liveBodyFloatData[GET_BODY_FDATA_INDEX(4, BODY_FDATA_IA)], 2.f);
+    EXPECT_FLOAT_EQ(world.getBody(4)->getAngularVelocity(), 0.f);
+    world.step();
+    EXPECT_FLOAT_EQ(body->getAngularVelocity(), expected);
+}

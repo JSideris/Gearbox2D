@@ -26,21 +26,6 @@
 				--shadow-glow: 0 0 20px rgba(0, 242, 255, 0.2);
 			}
 
-			.alpha-badge {
-				position: absolute;
-				top: 10px;
-				left: 10px;
-				background: #ff4444;
-				color: white;
-				padding: 4px 12px;
-				font-family: Orbitron;
-				font-size: 10px;
-				border-radius: 4px;
-				font-weight: bold;
-				letter-spacing: 1px;
-				z-index: 10;
-			}
-
 			body {
 				font-family: "Inter", sans-serif;
 				margin: 0;
@@ -320,13 +305,6 @@
 				header {
 					padding: 60px 20px;
 				}
-
-				/* Move ALPHA/WIP badge up on mobile portrait to avoid overlap */
-				@media (orientation: portrait) {
-					.alpha-badge {
-						top: -30px;
-					}
-				}
 			}
 		</style>
 	</head>
@@ -334,7 +312,6 @@
 		<header>
 			<canvas id="hero-canvas"></canvas>
 			<div class="container">
-				<div class="alpha-badge">ALPHA / WIP</div>
 				<h1>Gearbox2D</h1>
 				<p>Web-First Physics & AI Engine powered by WebAssembly</p>
 				<div class="cta-buttons">
@@ -366,7 +343,8 @@
 				<div>
 					<h3>AI & Pathfinding</h3>
 					<p>
-						Queue grid A* or hierarchical path requests for many agents and run them in one WASM call per tick.
+						Queue grid A* or hierarchical path requests for many agents and run them in one WASM call per
+						tick.
 					</p>
 				</div>
 				<div>
@@ -402,7 +380,7 @@
 			import gearbox, { DebugGraphics } from "gearbox2d";
 
 			async function initHero() {
-				await gearbox.init();
+				await gearbox.init({ mode: "st" });
 				const canvas = document.getElementById("hero-canvas");
 				const world = gearbox.createWorld();
 				const debug = new DebugGraphics();
@@ -589,7 +567,7 @@
 
 			async function initDemo() {
 				// 1. Initialize the engine
-				await gearbox.init();
+				await gearbox.init({ mode: "st" });
 
 				const canvas = document.getElementById("gearbox2d-demo");
 				const world = gearbox.createWorld();

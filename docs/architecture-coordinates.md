@@ -35,12 +35,13 @@ The engine is tuned for objects roughly between **0.1 and 10.0 units** in size. 
 - The `World::step(dt)` function expects `dt` in seconds (e.g., `1.0 / 60.0`). 
 - Avoid using very large or very small time steps.
 
-## Multi-Scale Simulations
+## Large worlds
 
-If your simulation operates on vastly different scales (e.g., a solar system or a microscopic environment):
+Create a separate physics world for each active area of interest, with its origin near the bodies simulated there. Keep each area's origin in game coordinates. With shared axes and units, subtract the area origin from a game position before creating a body or issuing a query. Add the origin back when reading a body position for rendering or gameplay.
 
-- **Planetary Scale**: Instead of using actual kilometers, scale your world down so that your primary actors are within the "stable range" (0.1 - 10 units). You can apply a visual scaling factor in your renderer.
-- **Microscopic Scale**: Scale up your units. If you are simulating microbes, 1 unit could represent 1 micrometer.
+For example, a room centered at game position (1,000,000, 40) can place a crate at local position (3, 2). Its game position is (1,000,003, 42). Choose local units so typical interacting bodies remain in the 0.1–10 unit range.
+
+Contacts, joints, and spatial queries operate within one world. Keep bodies that need to interact in the same world. When an object moves between areas, the game can recreate it between steps using the destination's local position. With fixed origins and shared axes and units, preserve its orientation and linear and angular velocities.
 
 ## Summary Table
 

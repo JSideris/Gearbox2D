@@ -1,0 +1,13 @@
+candidate,session,module,changes,endRatio
+rod,1,baseline,4096,1
+rod,1,candidate,4096,1
+rod,2,baseline,4096,1
+rod,2,candidate,4096,1
+transfer,1,baseline,4096,1
+transfer,1,candidate,4096,1
+transfer,2,baseline,4096,1
+transfer,2,candidate,4096,1
+combined,1,baseline,4096,1
+combined,1,candidate,4096,1
+combined,2,baseline,4096,1
+combined,2,candidate,4096,1

@@ -17,7 +17,7 @@
 \teaser{
   \centering
   \includegraphics[width=0.9\linewidth]{../figures/fig-energy-ablation.pdf}
-  \caption{Mechanical energy ratio $E/E_0$ over $600\,\mathrm{s}$. (a)~Elastic floor contact. (b)~High-rate enclosure; KRB on is a $60\,\mathrm{s}$ windowed mean, KRB off raw $1\,\mathrm{Hz}$ samples to tunneling ($t = 2.7\,\mathrm{s}$). (c)~Newton's cradle.}
+  \caption{Mechanical energy ratio $E/E_0$ over $600\,\mathrm{s}$. (a)~Elastic floor contact. (b)~High-rate enclosure; KRB on is a $60\,\mathrm{s}$ windowed mean, KRB off raw $1\,\mathrm{Hz}$ samples to tunneling ($t = 2.7\,\mathrm{s}$). (c)~Newton's cradle. Gearbox2D uses the same suspended-chain impact rule in both runs. The far-end launch can use a donor peak recorded after the force kick and joint warm start, before the step is complete.}
   \label{fig:ablation}
 }
 
@@ -27,7 +27,7 @@
 
 \begin{abstract}
 \small
-Velocity-level sequential-impulse solvers gain energy from two analytic leaks: restitution and joint bias see the post-force velocity, and Baumgarte displacement does potential-energy work without a matching kinetic-energy tax. Kinematic Restitution Balancing (KRB) is a per-constraint \texttt{preSolve} audit of those leaks: Component~A subtracts the force increment from the impact velocity, and Component~B adjusts launch or bias speed for the expected correction $\Delta h$. A compile-time on/off ablation in Gearbox2D keeps a single elastic floor bounce at $E/E_0 \approx 1$ over $600\,\mathrm{s}$ (KRB off finishes at $6.53$) and holds a high-rate enclosure in-box; a Newton's cradle remains a bounded offset, not an invariant. The method adds no solver passes.
+Velocity-level sequential-impulse solvers gain energy from two analytic leaks: restitution and joint bias see the post-force velocity, and Baumgarte displacement does potential-energy work without a matching kinetic-energy tax. Kinematic Restitution Balancing (KRB) is a per-constraint \texttt{preSolve} audit of those leaks: Component~A subtracts the force increment from the impact velocity, and Component~B adjusts launch or bias speed for the expected correction $\Delta h$. A compile-time on/off ablation in Gearbox2D keeps a single elastic floor bounce at $E/E_0 \approx 1$ over $600\,\mathrm{s}$ (KRB off finishes at $6.53$). With KRB enabled, the ball in the high-rate enclosure also stays inside for the full run. The method adds no solver passes.
 \end{abstract}
 
 \section{Introduction}
@@ -179,8 +179,8 @@ Four datasets: A $600\,\mathrm{s}$ energy ablation; D native \texttt{world.step(
     Floor bounce & off & $6.53$ & climbing & runaway \\
     High-pressure circle & on & --- & $1.00$ & stayed in box \\
     High-pressure circle & off & --- & --- & escaped, step $161$ \\
-    Newton's cradle & on & $1.05$ & $1.05$ after $t=300$ & bounded offset \\
-    Newton's cradle & off & $1.79$ & climbing & secular gain \\
+    Newton's cradle & on & $1.05$ & $1.05$ after $t=300$ & plateau \\
+    Newton's cradle & off & $1.78$ & climbing & $78\%$ above release \\
     \hline
   \end{tabular}
 \end{table}
@@ -212,7 +212,9 @@ Paper scenes sit in timer scatter; the denser stack is about $+5\%$ mean with no
 \section{Limitations}
 \label{sec:limitations}
 
-KRB is a per-constraint audit, not a coupled one: resolving one constraint can force work on another. In the Newton's cradle this shows as a step from $\sim 0.96$ to $\sim 1.05$ near four minutes (Figure~\ref{fig:ablation}c); see supplement for 8 h results. The Dataset~C enclosure stays in-box but $600\,\mathrm{s}$ windowed $E/E_0$ drifts $1.006 \to 0.976$ (slow loss, not the KRB-off SI gain).
+KRB is a per-constraint audit, not a coupled one: resolving one constraint can force work on another. The KRB-on Newton's cradle trace shows a step from $\sim 0.96$ to $\sim 1.05$ near four minutes (Figure~\ref{fig:ablation}c); see supplement for 8 h results. The Dataset~C enclosure stays in-box but $600\,\mathrm{s}$ windowed $E/E_0$ drifts $1.006 \to 0.976$ (slow loss, not the KRB-off SI gain).
+
+In a replay on engine revision \texttt{71b66a7} at 60 Hz, an isolated bob retained 12.79\% of its release energy after 600 s with either KRB setting. In the five-bob KRB-on run, the first far-end transfer raised group kinetic energy from 13.2170 to 13.4130 using a solver-stage peak recorded 38 steps earlier. In the same replay, successive five-bob transfers began raising the inherited launch budget again at 263 s. It reached 14.7399 at 375 s and held through 600 s. The cradle measures the coupled response to the KRB switch, including these offsetting errors. See \path{notes/cradle-operator-audit.md}.
 
 The reported ablation is full KRB on/off; we cannot attribute the floor-bounce bounded outcome to Component~A vs.\ Component~B individually from these traces alone.
 
@@ -230,7 +232,7 @@ KRB is a \texttt{preSolve} audit for sequential-impulse solvers: Component~A sub
 \section*{Index of Supplemental Materials}
 \small
 {\raggedright
-The archive \texttt{krb-supplement.zip} (ISC) contains: \path{README.md}; \path{listings/} (contact, distance-joint, integrate); \path{data/dataset-a/} (600 s ablation), \path{data/dataset-b/} (multi-engine), \path{data/dataset-c/} (8 h continuation), \path{data/timing/} (native wall-time); \path{plots/} (redraw scripts); \path{figures/} (originals). Recapture uses Gearbox2D tag \texttt{krb-jcgt-1} at \url{https://github.com/JSideris/Gearbox2D}.
+The archive \texttt{krb-supplement.zip} (ISC) contains: \path{README.md}; \path{listings/} (contact, distance-joint, integrate); \path{data/dataset-a/} (600 s ablation), \path{data/dataset-b/} (multi-engine), \path{data/dataset-c/} (8 h continuation), \path{data/timing/} (native wall-time); \path{plots/} (redraw scripts); \path{figures/} (originals). The Gearbox2D source for Datasets A--D is tagged \texttt{krb-jcgt-1} at \url{https://github.com/JSideris/Gearbox2D}.
 \par}
 
 \section*{Author Contact and License}

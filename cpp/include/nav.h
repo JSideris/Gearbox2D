@@ -3,7 +3,7 @@
 
 // Native grid pathfinding (PER-871): 8-connected A* and hierarchical A* (HPA*) over an occupancy
 // grid, ported from gear3engine g3e-ai NavGrid / NavHierarchy (PER-870 typed-array A*, PER-877 HPA*)
-// with the same edges, heuristic, tie rules and string pulling, so paths match the JS planner exactly.
+// with the same edges, heuristic, tie rules and string pulling on unweighted grids.
 //
 // The grid lives next to a World (World::nav*). The physics step only does bookkeeping: it notes
 // which tracked fixtures moved, appeared or disappeared. Pathfinding is a separate call, once per tick
@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include <unordered_map>
 
 class World;
 class Fixture;
@@ -56,6 +57,7 @@ enum Status : int {
     STATUS_PATH = 1,
     STATUS_NO_HIERARCHY = -2, // an HPA request before navBuildHierarchy
     STATUS_BAD_REQUEST = -3,
+    STATUS_TERRAIN_UNSUPPORTED = -4,
 };
 
 // ---- A* building blocks ------------------------------------------------------------------------
@@ -129,7 +131,6 @@ struct GridGraph {
 struct RegionGraph {
     const Grid* g = nullptr;
     int c0 = 0, r0 = 0, w = 0, h = 0, cols = 0;
-    double cell = 1;
     int size() const { return w * h; }
     int local(int cell) const { int r = cell / cols, c = cell - r * cols; return (r - r0) * w + (c - c0); }
     int global(int l) const { int r = l / w, c = l - r * w; return (r + r0) * cols + c + c0; }
@@ -201,6 +202,7 @@ public:
     int size() const { return cols * rows; }
     void cellCoords(double x, double y, int& c, int& r) const;
     int indexOf(double x, double y) const;
+    int searchCell(Vec p) const;
     Vec center(int i) const;
     bool isBlocked(int i) const { return blocked[i] == 1 || dyn[i] == 1; }
 
@@ -214,6 +216,8 @@ public:
     void pushDynamic(const Disc* d, int n);
     void popDynamic();
     int dynamicLayers() const { return (int)layerStarts.size(); }
+    double weightedStepCost(int from, int to, double distance) const;
+    bool hasTerrainWeights() const { return !terrainWeights.empty(); }
 
     bool nearestFree(Vec p, int maxRadius, bool staticOnly, Vec& out) const;
     bool walkable(Vec a, Vec b, bool staticOnly) const;
@@ -228,7 +232,13 @@ public:
     void giveScratch(Scratch* s);
 
 private:
+    friend class NavSystem;
+    bool setTerrainWeights(std::vector<double> weights, Hierarchy* hierarchy);
     void rasterDynamic(const Disc& d);
+    double terrainSegmentCost(Vec a, Vec b, bool staticOnly) const;
+    void smoothTerrain(const std::vector<Vec>& raw, bool staticOnly, std::vector<Vec>& out) const;
+    std::vector<double> terrainWeights;
+    double terrainScale = 1;
     std::vector<std::unique_ptr<Scratch>> pool;
     std::vector<std::unique_ptr<Scratch>> lent;
 };
@@ -261,11 +271,13 @@ public:
         int cols = grid->cols, r = cell / cols, c = cell - r * cols;
         return (r / cluster) * ccols + (c / cluster);
     }
-    // Cells [c0..c1] x [r0..r1] changed (c0 < 0: everything): re-find entrances, re-search touched clusters.
-    void rebuild(int c0, int r0, int c1, int r1);
+    void markDirtyRect(int c0, int r0, int c1, int r1);
+    void markTerrainChanges(const std::vector<double>& before, const std::vector<double>& after, bool all);
+    void rebuildDirty();
     const RegionGraph& region(int cl);
     void markAround(std::vector<uint8_t>& mask, int cell) const;
 private:
+    std::vector<uint8_t> dirtyClusters;
     void build(const std::vector<uint8_t>* dirty);
 };
 
@@ -345,9 +357,9 @@ public:
         float x, y, r, minX, minY, maxX, maxY;
         std::vector<int> cells; // cells this fixture currently counts in trackCount
         bool dirty;
-        bool removed;
     };
     std::vector<Tracked> tracked;
+    std::unordered_map<Fixture*, size_t> trackedSlots;
     bool anyDirty = false;
     int pendingRect[4] = {1 << 30, 1 << 30, -1, -1}; // static cells changed since the last sync
 
@@ -358,6 +370,7 @@ public:
     void addBox(double x, double y, double w, double h, double angle);
     void addDisc(double x, double y, double r, double keepOut);
     void track(uint32_t mask, int flags);
+    bool setTerrainWeights(std::vector<double> weights);
     void buildHierarchy(int cluster, int wideEntrance);
     void sync(); // applies tracked-fixture changes and pending static changes (hierarchy rebuild)
     void syncAndPublish(); // sync() and refresh the header (World::navSync)
@@ -368,6 +381,7 @@ public:
     void clearRequests();
 
     // physics hooks
+    void onFixtureRemoved(Fixture* f);
     void onFixtureCreated(Fixture* f);
     void onBodyRemoved(Body* b);
     void onWorldCleared();

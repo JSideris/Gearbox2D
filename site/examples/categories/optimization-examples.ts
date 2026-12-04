@@ -1,6 +1,10 @@
 import Example from "../engine-wrapper.js";
 import gearbox from "gearbox2d";
 
+import { windShadow } from "../optimizations/wind-shadow.js";
+import { layerExample, jointExample, rayExample } from "../optimizations/work-examples.js";
+import { terrainWorkExample } from "../showcase/quarry-drop.js";
+
 let simulationTime = 0;
 let nextId = 1;
 
@@ -9,9 +13,8 @@ export const optimizationExamples = [
 		name: "Sleep and Islands",
 		key: "sleep-and-islands",
 		description: [
-			"**Sleep** optimization in **Gearbox2D** uses a movement-based heuristic computed during the kinematics step.",
-			"Instead of rebuilding a complex global island data structure each tick, each object tracks its own local contacts. When an object wakes up (due to a force or collision), it automatically wakes its neighbors.",
-			"This provides the performance benefits of **Islands** with significantly lower overhead.",
+			"Watch the stack as each new box lands. Awake bodies connected by joints or contacts form an **island** that the solver can process together.",
+			"Once the stack settles, sleeping bodies drop out of the active solve. A new impact can wake connected bodies and bring them back into the solver.",
 		].join("\n\n"),
 		globalLines: ["let simulationTime = 0;", "let nextId = 1;"],
 		onInit: (world) => {
@@ -35,7 +38,6 @@ export const optimizationExamples = [
 					height: 1,
 				});
 		},
-		// Once collisions are a bit more stable, the number of colliding objects can be doubled.
 		onTick: (world, dt) => {
 			const nObjects = 10;
 			simulationTime += dt * 2;
@@ -69,8 +71,8 @@ export const optimizationExamples = [
 		name: "Shrink Wrap",
 		key: "shrink-wrap",
 		description: [
-			"Objects that are put to **Sleep** have their **AABBs** 'shrink-wrapped' to their exact shape bounds.",
-			"This provides a slight performance boost during broad-phase collision detection by reducing false positives in the BVH tree for stationary objects.",
+			"Watch the rectangles around the moving circles. These padded bounds give a fixture room to move before the collision tree needs updating.",
+			"When a circle sleeps, its rectangle shrinks to its exact bounds. Nearby objects can pass through the former margin without becoming candidates for a collision check.",
 		].join("\n\n"),
 		globalLines: [],
 		onInit: (world) => {
@@ -97,8 +99,10 @@ export const optimizationExamples = [
 					restitution: 0,
 				});
 		},
-		// Once collisions are a bit more stable, the number of colliding objects can be doubled.
-		onTick: (world, dt) => {},
 	}),
-	// TODO: BVH Biasing.
+	layerExample,
+	jointExample,
+	rayExample,
+	windShadow,
+	terrainWorkExample,
 ];

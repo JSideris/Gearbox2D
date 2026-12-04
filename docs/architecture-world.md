@@ -34,7 +34,7 @@ async function start() {
 
 ### 2. World Creation
 
-`gearbox.createWorld()` allocates a new physics world in the WebAssembly heap. While you can create multiple worlds for side-by-side simulations or isolated UI physics, each world consumes a significant block of WASM memory.
+`gearbox.createWorld()` allocates a new physics world in the WebAssembly heap. For large maps, create a world for each active area of interest and keep its origin near the action. Each world consumes WASM memory and steps independently. [Coordinate system and units](#architecture-coordinates)
 
 ### 3. Stepping the Simulation
 

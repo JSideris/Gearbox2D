@@ -52,4 +52,11 @@ rm -f "$ZIP"
 		figures
 )
 
+# Include the later diagnostic replay separately from historical Datasets A–D.
+(
+    cd "$STUDY"
+    zip -q -r "$ZIP" notes/cradle-operator-audit.md data/current-cradle \
+        exploratory/current-cradle log-energy.cpp log-rod-energy.cpp browser-finite-step.js
+)
+
 echo "wrote $ZIP"

@@ -1,3 +1,5 @@
+import { doorwayCrowd } from "../agents/doorway-crowd.js";
+import { rotorField } from "../rotor-field.js";
 import Example from "../engine-wrapper.js";
 import gearbox from "gearbox2d";
 
@@ -92,6 +94,8 @@ const cleanupMouseListeners = (world: any) => {
 };
 
 export const stressTestExamples = [
+	rotorField,
+	doorwayCrowd,
 	new Example({
 		name: "2000 Colliding Circles",
 		key: "particles",

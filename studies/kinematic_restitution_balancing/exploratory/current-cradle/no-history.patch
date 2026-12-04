@@ -1,0 +1,15 @@
+diff --git a/cpp/src/world/island/chain-map.cpp b/cpp/src/world/island/chain-map.cpp
+index 4c11d43..2bf8ba4 100644
+--- a/cpp/src/world/island/chain-map.cpp
++++ b/cpp/src/world/island/chain-map.cpp
+@@ -609,10 +609,6 @@ bool applyEnergyBoundedFarEndPath(
+             if (useTangent) {
+                 float gMag = b->world.getGravity().magnitude();
+                 incomingKe += m * gMag * pendulumHeightAboveRest(b);
+-                float peak = b->world.getPendulumPeakMechE(b->worldIndex);
+-                if (peak > incomingKe) {
+-                    incomingKe = peak;
+-                }
+             }
+             first = false;
+         }

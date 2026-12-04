@@ -35,7 +35,7 @@ Gearbox2D introduces several architectural advancements designed for modern, lar
 *   **Kinematic Restitution Balancing (KRB)** is enabled by default. For bouncing contacts, it accounts for velocity added by external forces during the step and adjusts rebound speed for the displacement expected from position correction.
 
 ## Project Status
-Gearbox2D has been in development since 2023 and was first published to npm in January 2026. The engine is currently in **Beta**. The public API is evolving. Grid navigation is available and fluid dynamics is planned.
+Gearbox2D has been in development since 2023 and was first published to npm in January 2026.
 
 [View the Development Roadmap →](#plan)
 

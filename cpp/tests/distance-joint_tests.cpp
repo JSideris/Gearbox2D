@@ -274,3 +274,23 @@ TEST_F(DistanceJointTest, EditedPinHoldsBothAxesAndAllowsRotation) {
     world.step();
     EXPECT_GT(body->getVelocityY(), 0.9f);
 }
+
+TEST_F(DistanceJointTest, CenteredRodPreservesIndependentSpin) {
+    world.setGravity(0, 0);
+    options["type"] = int(ObjectType::FIXED_OBJECT);
+    world.createBody(1, options);
+    options["type"] = int(ObjectType::DYNAMIC_OBJECT);
+    options["y"] = 2.f;
+    options["canSleep"] = false;
+    options["linearDamping"] = 0.f;
+    options["angularDamping"] = 0.f;
+    world.createBody(2, options);
+    world.createDistanceJoint(10, 1, 2, 0, 0, 0, 0, 2);
+    Body* bob = world.getBody(2);
+    bob->setVelocity(Vec2(4, 0));
+    bob->setAngularVelocity(3.f);
+    for (int step = 0; step < 3600; ++step) {
+        world.step();
+        ASSERT_FLOAT_EQ(bob->getAngularVelocity(), 3.f);
+    }
+}

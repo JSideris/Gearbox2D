@@ -58,7 +58,7 @@ void World::_doNarrowPhase(float dt) {
             int end = std::min(start + batchSize, pairCount);
             if (start >= end) continue;
 
-            threadPool->enqueue([this, i, start, end, dt]() {
+            threadPool->enqueueJob([this, i, start, end, dt]() {
                 auto& solver = mtSolvers[i]->solver;
                 for (int j = start; j < end; ) {
                     auto& pair = bvh.collisionPairs[j];

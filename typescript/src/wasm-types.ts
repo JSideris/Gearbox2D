@@ -34,7 +34,47 @@ export interface CppJoint {
 	setRatio?(v: number): void;
 }
 
+export interface CppForceFieldDef {
+	circle: boolean;
+	x: number;
+	y: number;
+	endX: number;
+	endY: number;
+	fx: number;
+	fy: number;
+	filtered: boolean;
+	mask: number;
+}
+
 export interface CppWorld {
+	setWater(x: number, y: number, density: number): boolean;
+	setWater(x: number, y: number, density: number, drag: boolean, vx: number, vy: number): boolean;
+	clearWater(): void;
+	setBuoyancy(id: number, depth: number, hull: number[]): boolean;
+	clearBuoyancy(id: number): void;
+	fixtureGeometryChanged(id: number): void;
+	invalidateAerodynamicGeometry(id: number): void;
+	refreshBuoyancy(id: number): void;
+	getSubmersion(id: number): import("./Buoyancy.js").Submersion;
+	setSpeedCurve(id: number, mach: boolean, data: number[]): boolean;
+	setAir(x: number, y: number, density: number, sound: number): boolean;
+	setAirGrid(
+		columns: number,
+		rows: number,
+		x: number,
+		y: number,
+		spacing: number,
+		samples: Float32Array,
+		sound: number,
+	): boolean;
+	setAerodynamics(id: number, cd: number, depth: number, proxy: number, width: number, height: number): boolean;
+	setAutomaticDrag(id: number, cd: number, depth: number, shear?: number, selfShielding?: boolean): boolean;
+	setLiftingSurfaces(id: number, wings: number[]): boolean;
+	setDragSurfaces(id: number, cd: number, panels: number[], shear?: number): boolean;
+	disableAerodynamics(id: number): void;
+	createForceField(def: CppForceFieldDef): number;
+	updateForceField(id: number, def: CppForceFieldDef): boolean;
+	removeForceField(id: number): void;
 	new (): CppWorld;
 	getLiveBodyFloatData(): Float32Array;
 	getLiveBodyIntData(): Int32Array;
@@ -43,6 +83,7 @@ export interface CppWorld {
 	clear(): void;
 	delete(): void;
 	createBody(id: number, options: any): number;
+	editTerrainFixture(bodyId: number, fixtureId: number, options: unknown): number;
 	createFixture(bodyId: number, fixtureId: number, options: any, isMain: boolean): number;
 	removeObject(id: number): void;
 	getBody(id: number): any;
@@ -122,6 +163,7 @@ export interface CppWorld {
 	navAddBox(x: number, y: number, w: number, h: number, angle: number): void;
 	navAddDisc(x: number, y: number, r: number, keepOut: number): void;
 	navCommitBase(c0: number, r0: number, c1: number, r1: number): void;
+	navSetTerrainWeights(weights: Float64Array | null): boolean;
 	navTrack(mask: number, flags: number): void;
 	navSetDynamic(count: number): void;
 	navPushDynamic(count: number): void;

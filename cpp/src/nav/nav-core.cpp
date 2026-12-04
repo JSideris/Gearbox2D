@@ -1,6 +1,6 @@
 // Native grid A* and HPA* (PER-871). A line-for-line port of gear3engine g3e-ai astar.ts, nav-grid.ts and
 // nav-hierarchy.ts (gear3engine develop 339add4): same edge order, heuristic, tie rules, snapping and string
-// pulling, in double precision, so results are bit-identical to the JS planner on the same grid.
+// pulling, in double precision, on the same unweighted grid.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(__GNUC__)
@@ -209,7 +209,7 @@ bool RegionGraph::freeAt(int lc, int lr) const {
 
 int RegionGraph::neighborsInto(int i, int* nodes, double* costs) const {
     int lr = i / w, lc = i - lr * w;
-    double straight = cell, diag = SQRT2 * cell;
+    const double straight = g->hasTerrainWeights() ? 1 : g->cell, diag = SQRT2 * straight;
     bool up = freeAt(lc, lr - 1), down = freeAt(lc, lr + 1), left = freeAt(lc - 1, lr), right = freeAt(lc + 1, lr);
     int k = 0;
     if (up) {
@@ -224,13 +224,15 @@ int RegionGraph::neighborsInto(int i, int* nodes, double* costs) const {
         nodes[k] = i + w; costs[k++] = straight;
         if (right && freeAt(lc + 1, lr + 1)) { nodes[k] = i + w + 1; costs[k++] = diag; }
     }
+    if (g->hasTerrainWeights()) {
+        const int from = global(i);
+        for (int e = 0; e < k; ++e) costs[e] = g->weightedStepCost(from, global(nodes[e]), costs[e]);
+    }
     return k;
 }
 
 double RegionGraph::heuristic(int a, int b) const {
-    int ra = a / w, rb = b / w;
-    double dx = std::abs((a - ra * w) - (b - rb * w)), dy = std::abs(ra - rb);
-    return (std::max(dx, dy) + (SQRT2 - 1) * std::min(dx, dy)) * cell;
+    return g->heuristic(global(a), global(b));
 }
 
 void AbstractQuery::init(const Hierarchy* h) {
@@ -377,6 +379,14 @@ int Grid::indexOf(double x, double y) const {
     return r * cols + c;
 }
 
+// nearestFree may preserve an outside point. Search its nearest edge cell
+// while keeping the requested coordinates for the first or last waypoint.
+int Grid::searchCell(Vec p) const {
+    int c, r;
+    cellCoords(p.x, p.y, c, r);
+    return std::clamp(r, 0, rows - 1) * cols + std::clamp(c, 0, cols - 1);
+}
+
 Vec Grid::center(int i) const {
     int c = i % cols, r = i / cols;
     return {minX + (c + 0.5) * cell, minY + (r + 0.5) * cell};
@@ -476,6 +486,34 @@ void Grid::popDynamic() {
     dynVersion++;
 }
 
+bool Grid::setTerrainWeights(std::vector<double> weights, Hierarchy* hierarchy) {
+    double scale = 1;
+    if (!weights.empty()) {
+        if (weights.size() != (size_t)size()) return false;
+        double minWeight = INF, maxWeight = 1;
+        for (double weight : weights) {
+            if (!std::isfinite(weight) || weight < 1) return false;
+            minWeight = std::min(minWeight, weight);
+            maxWeight = std::max(maxWeight, weight);
+        }
+        if (minWeight == maxWeight) {
+            weights = std::vector<double>{};
+        } else {
+            // Weighted search uses cell units. Leave headroom for a grid-length path and its heuristic.
+            const double limit = std::numeric_limits<double>::max() / (4.0 * size());
+            if (maxWeight > limit) scale = limit / maxWeight;
+        }
+    }
+    if (weights != terrainWeights) {
+        if (hierarchy) hierarchy->markTerrainChanges(terrainWeights, weights,
+            terrainWeights.empty() || weights.empty() || scale != terrainScale);
+        terrainWeights = std::move(weights);
+        terrainScale = scale;
+        staticVersion++;
+    }
+    return true;
+}
+
 bool Grid::nearestFree(Vec p, int maxRadius, bool staticOnly, Vec& out) const {
     auto isB = [&](int i) { return staticOnly ? blocked[i] == 1 : isBlocked(i); };
     int pc, pr;
@@ -556,13 +594,93 @@ void Grid::smoothGallop(const std::vector<Vec>& pts, bool staticOnly, std::vecto
     }
 }
 
+double Grid::terrainSegmentCost(Vec a, Vec b, bool staticOnly) const {
+    int c, r, endC, endR;
+    cellCoords(a.x, a.y, c, r);
+    cellCoords(b.x, b.y, endC, endR);
+    auto freeAt = [&](int col, int row) {
+        return col >= 0 && col < cols && row >= 0 && row < rows &&
+            (staticOnly ? blocked[row * cols + col] != 1 : !isBlocked(row * cols + col));
+    };
+    if (!freeAt(c, r) || !freeAt(endC, endR)) return INF;
+
+    const double x = (a.x - minX) / cell, y = (a.y - minY) / cell;
+    const double dx = (b.x - a.x) / cell, dy = (b.y - a.y) / cell;
+    const double length = jsHypot(dx, dy);
+    const int dc = dx > 0 ? 1 : -1, dr = dy > 0 ? 1 : -1;
+    auto crossing = [](double origin, double delta, int index, int direction) {
+        return delta == 0 ? INF : (index + (direction > 0) - origin) / delta;
+    };
+
+    // Integrate one interval at a time between intersections with grid lines.
+    double t = 0, cost = 0;
+    for (;;) {
+        const double tx = crossing(x, dx, c, dc);
+        const double ty = crossing(y, dy, r, dr);
+        const double next = c == endC && r == endR ? 1 : std::clamp(std::min(tx, ty), t, 1.0);
+        cost += ((next - t) * length) * (terrainWeights[r * cols + c] * terrainScale);
+        if (next == 1) return cost;
+        constexpr double cornerTolerance = 8 * std::numeric_limits<double>::epsilon();
+        // At an interior corner, both side cells must be free, as for an A* diagonal step.
+        if (std::fabs(tx - ty) <= cornerTolerance && next > 0 &&
+            (!freeAt(c + dc, r) || !freeAt(c, r + dr))) return INF;
+        if (tx <= ty) c += dc;
+        if (ty <= tx) r += dr;
+        if (!freeAt(c, r)) return INF;
+        t = next;
+    }
+}
+
+void Grid::smoothTerrain(const std::vector<Vec>& raw, bool staticOnly, std::vector<Vec>& out) const {
+    if (raw.size() <= 2) { out = raw; return; }
+    // An outside endpoint is retained by the "point" snapping option. Its leg has no terrain cost.
+    const size_t first = indexOf(raw.front().x, raw.front().y) < 0 ? 1 : 0;
+    const size_t last = raw.size() - (indexOf(raw.back().x, raw.back().y) < 0 ? 2 : 1);
+    std::vector<double> legCosts(last + 1, 0);
+    for (size_t i = first + 1; i <= last; i++) {
+        legCosts[i] = terrainSegmentCost(raw[i - 1], raw[i], staticOnly);
+        if (!std::isfinite(legCosts[i])) { out = raw; return; }
+    }
+
+    out.assign(raw.begin(), raw.begin() + first + 1);
+    std::vector<double> prefix;
+    for (size_t i = first; i < last;) {
+        prefix.assign(1, 0);
+        auto canShortcut = [&](size_t j) {
+            // Sum from this anchor to retain precision when earlier legs cost much more.
+            while (prefix.size() <= j - i) prefix.push_back(prefix.back() + legCosts[i + prefix.size()]);
+            const double replaced = prefix[j - i];
+            return terrainSegmentCost(raw[i], raw[j], staticOnly) <= replaced * (1 + 1e-12);
+        };
+        size_t good = i + 1, bad = last + 1;
+        for (size_t stride = 2; good < last; stride *= 2) {
+            const size_t j = i + std::min(stride, last - i);
+            if (!canShortcut(j)) { bad = j; break; }
+            good = j;
+        }
+        // Costs need not be monotone over candidate endpoints. Only use shortcuts we checked.
+        if (bad <= last) {
+            while (bad - good > 1) {
+                const size_t mid = good + (bad - good) / 2;
+                if (canShortcut(mid)) good = mid;
+                else bad = mid;
+            }
+        }
+        out.push_back(raw[good]);
+        i = good;
+    }
+    if (last + 1 < raw.size()) out.push_back(raw.back());
+}
+
 void Grid::finishCells(const std::vector<int>& cellsIn, Vec from, Vec s, Vec g, bool staticOnly, bool gallop, NavPath& out) const {
     std::vector<Vec> raw(cellsIn.size());
     for (size_t k = 0; k < cellsIn.size(); k++) raw[k] = center(cellsIn[k]);
     raw[0] = s;
     raw[raw.size() - 1] = g;
     std::vector<Vec> pts;
-    if (gallop) smoothGallop(raw, staticOnly, pts); else smoothBy(raw, staticOnly, pts);
+    if (hasTerrainWeights()) smoothTerrain(raw, staticOnly, pts);
+    else if (gallop) smoothGallop(raw, staticOnly, pts);
+    else smoothBy(raw, staticOnly, pts);
     out.points.assign(pts.begin() + (pts.empty() ? 0 : 1), pts.end());
     if (out.points.empty() && !atGoalEmpty) out.points.push_back(g);
     double length = 0;
@@ -575,14 +693,19 @@ double Grid::heuristic(int a, int b) const {
     int ra = a / cols, rb = b / cols;
     double dx = std::abs((a - ra * cols) - (b - rb * cols));
     double dy = std::abs(ra - rb);
-    return (std::max(dx, dy) + (SQRT2 - 1) * std::min(dx, dy)) * cell;
+    return (std::max(dx, dy) + (SQRT2 - 1) * std::min(dx, dy)) * (hasTerrainWeights() ? terrainScale : cell);
+}
+
+double Grid::weightedStepCost(int from, int to, double distance) const {
+    const double halfScale = terrainScale * 0.5;
+    return distance * (terrainWeights[from] * halfScale + terrainWeights[to] * halfScale);
 }
 
 int Grid::neighborsInto(int i, int* nodes, double* costs) const {
     const uint8_t* B = blocked.data();
     const uint8_t* D = dyn.data();
     int c = i % cols, r = i / cols;
-    double straight = cell, diag = SQRT2 * cell;
+    const double straight = hasTerrainWeights() ? 1 : cell, diag = SQRT2 * straight;
     int k = 0;
     bool hasUp = r > 0, hasDown = r + 1 < rows, hasLeft = c > 0, hasRight = c + 1 < cols;
     int iu = i - cols, id = i + cols;
@@ -601,6 +724,9 @@ int Grid::neighborsInto(int i, int* nodes, double* costs) const {
         if (left && B[id - 1] != 1 && D[id - 1] != 1) { nodes[k] = id - 1; costs[k++] = diag; }
         nodes[k] = id; costs[k++] = straight;
         if (right && B[id + 1] != 1 && D[id + 1] != 1) { nodes[k] = id + 1; costs[k++] = diag; }
+    }
+    if (hasTerrainWeights()) {
+        for (int e = 0; e < k; e++) costs[e] = weightedStepCost(i, nodes[e], costs[e]);
     }
     return k;
 }
@@ -661,7 +787,6 @@ const RegionGraph& Hierarchy::region(int cl) {
         r.w = std::min(cluster, grid->cols - r.c0);
         r.h = std::min(cluster, grid->rows - r.r0);
         r.cols = grid->cols;
-        r.cell = grid->cell;
         regionMade[cl] = 1;
     }
     return regions[cl];
@@ -673,18 +798,37 @@ void Hierarchy::markAround(std::vector<uint8_t>& mask, int cell) const {
         for (int c = std::max(0, cc - 1); c <= std::min(ccols - 1, cc + 1); c++) mask[r * ccols + c] = 1;
 }
 
-void Hierarchy::rebuild(int c0, int r0, int c1, int r1) {
-    int n = ccols * crows;
-    std::vector<uint8_t> mask(n, 0);
-    if (c0 < 0) {
-        std::fill(mask.begin(), mask.end(), 1);
-    } else {
-        int k = cluster;
-        int cc0 = std::max(0, floorDivInt(c0 - 1, k)), cc1 = std::min(ccols - 1, floorDivInt(c1 + 1, k));
-        int cr0 = std::max(0, floorDivInt(r0 - 1, k)), cr1 = std::min(crows - 1, floorDivInt(r1 + 1, k));
-        for (int cr = cr0; cr <= cr1; cr++) for (int cc = cc0; cc <= cc1; cc++) mask[cr * ccols + cc] = 1;
+void Hierarchy::markDirtyRect(int c0, int r0, int c1, int r1) {
+    dirtyClusters.resize(intra.size(), 0);
+    const int cc0 = std::max(0, floorDivInt(c0 - 1, cluster));
+    const int cc1 = std::min(ccols - 1, (c1 + 1) / cluster);
+    const int cr0 = std::max(0, floorDivInt(r0 - 1, cluster));
+    const int cr1 = std::min(crows - 1, (r1 + 1) / cluster);
+    for (int cr = cr0; cr <= cr1; cr++)
+        for (int cc = cc0; cc <= cc1; cc++) dirtyClusters[cr * ccols + cc] = 1;
+}
+
+void Hierarchy::markTerrainChanges(const std::vector<double>& before, const std::vector<double>& after, bool all) {
+    if (all) {
+        dirtyClusters.assign(intra.size(), 1);
+        return;
     }
-    build(&mask);
+    dirtyClusters.resize(intra.size(), 0);
+    for (int i = 0; i < grid->size(); ++i) {
+        if (before[i] == after[i]) continue;
+        const int cl = clusterOf(i), c = i % grid->cols, r = i / grid->cols;
+        dirtyClusters[cl] = 1;
+        if (c > 0 && c % cluster == 0) dirtyClusters[cl - 1] = 1;
+        if (c + 1 < grid->cols && (c + 1) % cluster == 0) dirtyClusters[cl + 1] = 1;
+        if (r > 0 && r % cluster == 0) dirtyClusters[cl - ccols] = 1;
+        if (r + 1 < grid->rows && (r + 1) % cluster == 0) dirtyClusters[cl + ccols] = 1;
+    }
+}
+
+void Hierarchy::rebuildDirty() {
+    if (dirtyClusters.empty()) return;
+    build(&dirtyClusters);
+    dirtyClusters.clear();
     version++;
 }
 
@@ -709,9 +853,38 @@ void Hierarchy::build(const std::vector<uint8_t>* dirty) {
             int e = t;
             while (e + 1 < len) { int a, b; at(e + 1, a, b); if (blocked[a] == 1 || blocked[b] == 1) break; e++; }
             int run = e - t + 1;
-            int picks[2], np = 0;
+            int picks[4], np = 0;
             if (run >= wide) { if (run == 1) picks[np++] = t; else { picks[np++] = t; picks[np++] = e; } }
             else picks[np++] = t + ((run - 1) >> 1);
+            if (g.hasTerrainWeights()) {
+                // Rank equal-cost plateaus by crossing cost, then by scan order.
+                auto crossing = [&](int pos) {
+                    int a, b;
+                    at(pos, a, b);
+                    return g.weightedStepCost(a, b, 1);
+                };
+                int best[2] = {-1, -1};
+                double bestCost[2] = {INF, INF};
+                double previous = INF;
+                for (int lo = t; lo <= e;) {
+                    const double cost = crossing(lo);
+                    int hi = lo;
+                    while (hi < e && crossing(hi + 1) == cost) ++hi;
+                    const bool represented = std::any_of(picks, picks + np, [&](int p) { return lo <= p && p <= hi; });
+                    if (!represented && cost < previous && (hi == e || cost < crossing(hi + 1))) {
+                        const int middle = lo + (hi - lo) / 2;
+                        if (cost < bestCost[0]) {
+                            best[1] = best[0]; bestCost[1] = bestCost[0];
+                            best[0] = middle; bestCost[0] = cost;
+                        } else if (cost < bestCost[1]) {
+                            best[1] = middle; bestCost[1] = cost;
+                        }
+                    }
+                    previous = cost;
+                    lo = hi + 1;
+                }
+                for (int pos : best) if (pos >= 0) picks[np++] = pos;
+            }
             for (int q = 0; q < np; q++) {
                 int a, b;
                 at(picks[q], a, b);
@@ -749,9 +922,9 @@ void Hierarchy::build(const std::vector<uint8_t>* dirty) {
 
     struct OutEdge { int to; double cost; int cl; int pair; bool rev; };
     std::vector<std::vector<OutEdge>> out(N);
-    const double straight = g.cell;
     for (size_t e = 0; e < inter.size(); e += 2) {
         int a = inter[e], b = inter[e + 1];
+        const double straight = g.hasTerrainWeights() ? g.weightedStepCost(cells[a], cells[b], 1) : g.cell;
         out[a].push_back({b, straight, -1, -1, false});
         out[b].push_back({a, straight, -1, -1, false});
     }
@@ -874,7 +1047,7 @@ bool Request::gridStep(Grid& g, int64_t budget) {
         if (!okS || !okG) { finish(STATUS_NO_PATH); return true; }
         gGraph.g = &g;
         gScratch = g.takeScratch(g.size());
-        gSearch.start(&gGraph, gScratch, g.indexOf(gs.x, gs.y), g.indexOf(gg.x, gg.y), maxExpanded, g.plainTies);
+        gSearch.start(&gGraph, gScratch, g.searchCell(gs), g.searchCell(gg), maxExpanded, g.plainTies);
     }
     int64_t before = gSearch.expanded;
     int r = gSearch.run(budget);
@@ -924,8 +1097,8 @@ bool Request::hpaStep(Grid& g, Hierarchy& h, int64_t budget) {
     if (phase == P_IDLE) {
         hVersion = h.version;
         if (!g.nearestFree(from, 30, true, hs) || !g.nearestFree(to, 30, true, hgoal)) { finish(STATUS_NO_PATH); return true; }
-        sc = g.indexOf(hs.x, hs.y);
-        gc = g.indexOf(hgoal.x, hgoal.y);
+        sc = g.searchCell(hs);
+        gc = g.searchCell(hgoal);
         scl = h.clusterOf(sc);
         gcl = h.clusterOf(gc);
         if (!q) q.reset(new AbstractQuery());
@@ -990,13 +1163,13 @@ bool Request::hpaStep(Grid& g, Hierarchy& h, int64_t budget) {
             corridor->hq = &h;
             corridor->mask.assign(h.ccols * h.crows, 0);
             corridor->open(cells);
-            std::vector<int> ends{g.indexOf(ds.x, ds.y), g.indexOf(dg.x, dg.y)};
+            std::vector<int> ends{g.searchCell(ds), g.searchCell(dg)};
             corridor->open(ends);
             phase = P_CORRIDOR;
             break;
         }
         case P_CORRIDOR: {
-            if (!active) { startSearch(cSearch, corridor.get(), g.indexOf(ds.x, ds.y), g.indexOf(dg.x, dg.y)); active = 3; }
+            if (!active) { startSearch(cSearch, corridor.get(), g.searchCell(ds), g.searchCell(dg)); active = 3; }
             int r = runActive(cSearch);
             if (r == -1) return false;
             active = 0;

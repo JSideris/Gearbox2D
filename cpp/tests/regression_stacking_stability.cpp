@@ -167,3 +167,139 @@ TEST(RegressionStackingTest, LoadedBoxPyramid) {
 TEST(RegressionStackingTest, LoadedMixedPile) {
     measureLoadedPile(true);
 }
+
+TEST(RegressionStackingTest, TallAlignedColumnRetainsSupportAfterLanding) {
+    World world;
+    world.setGravity(0, 9.8f);
+    auto ground = createStackBoxOptions(0, 5);
+    ground.properties["type"] = int(ObjectType::FIXED_OBJECT);
+    ground.properties["width"] = 20.f;
+    ground.properties["height"] = 1.f;
+    world.createBody(1, ground);
+
+    constexpr int layers = 15;
+    for (int layer = 0; layer < layers; ++layer) {
+        world.createBody(layer + 2, createStackBoxOptions(0, 4.f - 0.6f * layer));
+    }
+    Body* top = world.getBody(layers + 1);
+    for (int step = 0; step < 900; ++step) {
+        world.step();
+        ASSERT_LT(std::abs(top->getX()), 1.f) << "frame " << step;
+        ASSERT_LT(top->getY(), -2.f) << "frame " << step;
+    }
+}
+
+TEST(RegressionStackingTest, LandedFacesHoldStillWithSleepDisabled) {
+    constexpr float dt = 1.0f / 60.0f;
+    World world;
+    world.setTimeStep(dt);
+    world.setGravity(0.f, 9.8f);
+    auto options = createStackBoxOptions(0.f, 5.f);
+    options.properties["type"] = int(ObjectType::FIXED_OBJECT);
+    options.properties["width"] = 6.f;
+    options.properties["height"] = 1.f;
+    options.properties["restitution"] = 0.3f;
+    world.createBody(1, options);
+
+    options.properties["type"] = int(ObjectType::DYNAMIC_OBJECT);
+    options.properties["width"] = 0.9f;
+    options.properties["height"] = 0.5f;
+    options.properties["linearDamping"] = 0.f;
+    options.properties["angularDamping"] = 0.f;
+    options.properties["canSleep"] = false;
+    constexpr float offsets[] = {0.03f, -0.02f, 0.01f, 0.05f, -0.04f};
+    for (int i = 0; i < 5; ++i) {
+        options.properties["x"] = offsets[i];
+        options.properties["y"] = 3.8f - 0.65f * i;
+        world.createBody(2 + i, options);
+    }
+    Body* top = world.getBody(6);
+    float travel = 0.f;
+    for (int frame = 0; frame < 120; ++frame) {
+        world.step();
+        if (frame >= 60) travel += dt * top->getVelocity().magnitude();
+    }
+    EXPECT_FALSE(top->isSleeping);
+    EXPECT_NEAR(top->getY(), 2.25f, 0.1f);
+    EXPECT_LT(travel, PENETRATION_SLOP) << "top box travel in the second second";
+}
+
+TEST(RegressionStackingTest, RemovingFrictionReleasesCachedTractionImmediately) {
+    constexpr float dt = 1.f / 60.f;
+    World world;
+    world.setTimeStep(dt);
+    world.setGravity(2.f, 9.8f);
+    auto floor = createStackBoxOptions(0.f, 1.f);
+    floor.properties["type"] = int(ObjectType::FIXED_OBJECT);
+    floor.properties["width"] = 6.f;
+    world.createBody(1, floor);
+
+    auto box = createStackBoxOptions(0.f, 0.51f);
+    box.properties["canSleep"] = false;
+    box.properties["linearDamping"] = 0.f;
+    world.createBody(2, box);
+    Body* body = world.getBody(2);
+    for (int frame = 0; frame < 180; ++frame) world.step();
+    const float before = body->getVelocityX();
+    ASSERT_NEAR(before, 0.f, 0.001f);
+    world.setHasFriction(false);
+    world.step();
+    EXPECT_NEAR(body->getVelocityX() - before, 2.f * dt, 0.0001f);
+}
+
+TEST(RegressionStackingTest, LoadedColumnConvergesWhileAwake) {
+    World world;
+    world.setGravity(0.f, 9.8f);
+    auto floor = createStackBoxOptions(0.f, 5.f);
+    floor["type"] = (int)ObjectType::FIXED_OBJECT;
+    floor["width"] = 20.f;
+    floor["height"] = 1.f;
+    floor["restitution"] = 0.3f;
+    world.createBody(1, floor);
+
+    constexpr int height = 15;
+    uint32_t state = 1;
+    for (int layer = 0; layer < height; ++layer) {
+        state = 1664525u * state + 1013904223u;
+        float offset = static_cast<float>((state / 4294967296.0 - 0.5) * 0.12);
+        auto box = createStackBoxOptions(offset, 3.8f - 0.65f * layer);
+        box["width"] = 0.9f;
+        box["restitution"] = 0.3f;
+        box["linearDamping"] = 0.f;
+        box["angularDamping"] = 0.f;
+        box["canSleep"] = false;
+        world.createBody(layer + 2, box);
+    }
+
+    // With sleep disabled the top must remain supported and the solver
+    // must carry the column's weight without persistent relative motion.
+    double squaredSpeed = 0;
+    for (int step = 0; step < 1800; ++step) {
+        world.step();
+        if (step < 1200) continue;
+        for (int layer = 0; layer < height; ++layer) {
+            Body* box = world.getBody(layer + 2);
+            squaredSpeed += box->getVelocity().magnitudeSquared();
+        }
+    }
+    EXPECT_LT(world.getBody(height + 1)->getY(), -2.f);
+    EXPECT_LT(std::sqrt(squaredSpeed / (600 * height)), 0.005);
+}
+
+TEST(RegressionStackingTest, PositionCorrectionMustSettleBeforeSleep) {
+    World world;
+    world.setGravity(0.f, 0.f);
+    auto floor = createStackBoxOptions(0.f, 0.5f);
+    floor["type"] = int(ObjectType::FIXED_OBJECT);
+    floor["width"] = 4.f;
+    world.createBody(1, floor);
+    world.createBody(2, createStackBoxOptions(0.f, 0.1f));
+    Body* box = world.getBody(2);
+    box->setSleepTimer(box->sleepTimeRequired);
+    const float initialY = box->getY();
+    world.step();
+    ASSERT_GT(std::abs(box->getY() - initialY), SLEEP_VELOCITY_THRESHOLD * world.getTimeStep());
+    EXPECT_FALSE(box->isSleeping);
+    for (int frame = 0; frame < 180; ++frame) world.step();
+    EXPECT_TRUE(box->isSleeping);
+}

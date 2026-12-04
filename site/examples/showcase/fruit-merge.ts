@@ -1,3 +1,4 @@
+import { drawFruit } from "./fruit-art.js";
 import Example from "../engine-wrapper.js";
 import gearbox from "gearbox2d";
 
@@ -29,7 +30,6 @@ let gameState = {
 	mouseX: 5,
 	fruitIds: new Map<number, number>(), // id -> level
 	mergingIds: new Set<number>(), // Prevents multiple merges in one frame
-	previewFruit: null as any,
 };
 
 const resetGameState = () => {
@@ -40,7 +40,7 @@ const resetGameState = () => {
 	gameState.mouseX = 5;
 	gameState.fruitIds.clear();
 	gameState.mergingIds.clear();
-	gameState.previewFruit = null;
+
 	nextId = 1;
 };
 
@@ -200,6 +200,8 @@ export const fruitMergeExample = new Example({
 		// Mouse Handlers
 		canvas = document.getElementById("debug-canvas") as HTMLCanvasElement;
 
+		gearbox.debug.disableDebugGraphics();
+		canvas.parentElement?.classList.add("fruit-stage");
 		// Remove existing listeners if they exist (prevents leakage on restart)
 		if ((world as any)._onMouseMove) canvas.removeEventListener("mousemove", (world as any)._onMouseMove);
 		if ((world as any)._onClick) canvas.removeEventListener("click", (world as any)._onClick);
@@ -225,9 +227,11 @@ export const fruitMergeExample = new Example({
 
 			const now = Date.now();
 			if (now - gameState.lastDropTime > gameState.dropCooldown) {
+				onMouseMove(e);
 				spawnFruit(gameState.mouseX, by - bh / 2 - 1, gameState.nextFruitLevel, true);
 				gameState.nextFruitLevel = Math.floor(Math.random() * 5);
 				gameState.lastDropTime = now;
+				onMouseMove(e);
 			}
 		};
 
@@ -238,91 +242,100 @@ export const fruitMergeExample = new Example({
 		canvas.addEventListener("click", onClick);
 	},
 
-	onTick: (world, dt) => {
-		gearbox.debug.clearLabels();
-
-		if (gameState.isGameOver) {
-			gearbox.debug.addLabel({
-				text: "GAME OVER",
-				x: 5,
-				y: 4,
-				fontSize: "48px Arial",
-				color: "#ff4444",
-				position: "on-top",
-			});
-			gearbox.debug.addLabel({
-				text: `Final Score: ${gameState.score}`,
-				x: 5,
-				y: 5,
-				fontSize: "24px Arial",
-				color: "#fff",
-				position: "on-top",
-			});
-			gearbox.debug.addLabel({
-				text: "Click to Restart",
-				x: 5,
-				y: 6,
-				fontSize: "20px Arial",
-				color: "#888",
-				position: "on-top",
-			});
-			return;
-		}
-
-		// Draw Score
-		gearbox.debug.addLabel({
-			text: `Score: ${gameState.score}`,
-			x: 0.5,
-			y: 0.5,
-			fontSize: "24px Arial",
-			color: "#fff",
-			position: "on-top",
-		});
-
-		// Draw Next Fruit Preview
-		const nextFruit = FRUIT_LEVELS[gameState.nextFruitLevel];
-		gearbox.debug.addLabel({
-			text: `Next: ${nextFruit.name}`,
-			x: 8.0,
-			y: 0.5,
-			fontSize: "18px Arial",
-			color: nextFruit.color,
-			position: "on-top",
-		});
-
-		// Draw Drop Guide / Preview
-		const previewY = 1.5;
-		gearbox.debug.addLabel({
-			text: "●",
-			x: gameState.mouseX,
-			y: previewY,
-			fontSize: `${nextFruit.radius * 200}px Arial`,
-			color: nextFruit.color,
-			position: "on-top",
-		});
-
-		// Check for Fall Out (Game Over)
-		world.iterateBodies((obj) => {
-			if (gameState.fruitIds.has(obj.id)) {
-				if (obj.y > 12) {
-					// Fell below the bucket
-					gameState.isGameOver = true;
-				}
-			}
-		});
-
-		gearbox.debug.addLabel({
-			text: "Fruit Merge",
-			x: 5,
-			y: 0.5,
-			fontSize: "28px Arial",
-			color: "#bbb",
-			position: "on-top",
+	onTick(world) {
+		if (gameState.isGameOver) return;
+		world.iterateBodies((body) => {
+			if (gameState.fruitIds.has(body.id) && body.y > 12) gameState.isGameOver = true;
 		});
 	},
-
-	onCleanup: (world) => {
+	onRender(world) {
+		if (!canvas) return;
+		gearbox.debug.syncSize();
+		const ctx = canvas.getContext("2d")!,
+			w = canvas.width,
+			h = canvas.height;
+		const scale = Math.min(w / 6.6, h / 10.4);
+		if (!scale) return;
+		const ox = w / 2 - 5 * scale,
+			oy = h / 2 - 5.15 * scale;
+		Object.assign(gearbox.debug, { zoom: scale / 100, offsetX: ox, offsetY: oy });
+		ctx.save();
+		ctx.resetTransform();
+		const sky = ctx.createLinearGradient(0, 0, 0, h);
+		sky.addColorStop(0, "#fff7da");
+		sky.addColorStop(1, "#f1d198");
+		ctx.fillStyle = sky;
+		ctx.fillRect(0, 0, w, h);
+		ctx.translate(ox, oy);
+		ctx.scale(scale, scale);
+		function panel(x: number, y: number, width: number, height: number, r: number, color: string) {
+			ctx!.beginPath();
+			ctx!.roundRect(x, y, width, height, r);
+			ctx!.fillStyle = color;
+			ctx!.fill();
+		}
+		function label(text: string, x: number, y: number, size: number, color = "#38472a") {
+			ctx!.fillStyle = color;
+			ctx!.font = "bold " + size + "px system-ui";
+			ctx!.textAlign = "center";
+			ctx!.fillText(text, x, y);
+		}
+		const next = FRUIT_LEVELS[gameState.nextFruitLevel];
+		label("SCORE", 2.95, 0.57, 0.19);
+		label(String(gameState.score), 2.95, 1.05, 0.42);
+		label("Fruit Merge", 5, 0.92, 0.36);
+		label("DROP", 7.05, 0.57, 0.19);
+		label(next.name, 7.05, 1.02, 0.25);
+		panel(2.8, 3.5, 4.4, 5.29, 0.14, "#ac692c35");
+		panel(2.8, 3.5, 4.4, 5.2, 0.13, "#91502c");
+		ctx.fillStyle = "#fff7dd";
+		ctx.fillRect(3, 3.49, 4, 5.01);
+		for (const x of [2.81, 7.01]) {
+			panel(x, 3.5, 0.16, 5.09, 0.06, "#daa15a");
+			panel(x - 0.055, 3.45, 0.28, 0.14, 0.05, "#b16a34");
+		}
+		panel(2.83, 8.5, 4.34, 0.14, 0.05, "#daa15a");
+		if (!gameState.isGameOver) {
+			ctx.strokeStyle = "#99723465";
+			ctx.lineWidth = 0.024;
+			ctx.setLineDash([0.06, 0.1]);
+			ctx.beginPath();
+			ctx.moveTo(gameState.mouseX, 2.5 + next.radius);
+			ctx.lineTo(gameState.mouseX, 8.49);
+			ctx.stroke();
+			ctx.setLineDash([]);
+			drawFruit(ctx, next.name, gameState.mouseX, 2.5, next.radius);
+		}
+		const t = world.interpolationAlpha;
+		for (const [id, level] of gameState.fruitIds) {
+			const body = world.getBodyById(id);
+			if (!body) continue;
+			const fruit = FRUIT_LEVELS[level],
+				angle = body.r - body.prevR;
+			drawFruit(
+				ctx,
+				fruit.name,
+				body.prevX + (body.x - body.prevX) * t,
+				body.prevY + (body.y - body.prevY) * t,
+				fruit.radius,
+				body.prevR + Math.atan2(Math.sin(angle), Math.cos(angle)) * t,
+			);
+		}
+		panel(1.95, 9.04, 6.1, 0.88, 0.42, "#fff9e7");
+		FRUIT_LEVELS.forEach((fruit, i) => drawFruit(ctx, fruit.name, 2.35 + i * 0.53, 9.49, 0.18 + i * 0.005));
+		if (gameState.isGameOver) {
+			panel(3.35, 4.65, 3.3, 1.7, 0.2, "#344527f5");
+			label("Game over", 5, 5.2, 0.41, "#fff7da");
+			label("Score  " + gameState.score, 5, 5.65, 0.27, "#fff7da");
+			label("Click to restart", 5, 6.05, 0.22, "#ffcc73");
+		}
+		ctx.restore();
+	},
+	onCleanup(world) {
+		world.onCollisionStart = undefined;
 		if (canvas) {
+			canvas.parentElement?.classList.remove("fruit-stage");
+			gearbox.debug.enableDebugGraphics(canvas, world);
 			canvas.removeEventListener("mousemove", (world as any)._onMouseMove);
 			canvas.removeEventListener("click", (world as any)._onClick);
 			delete (world as any)._onMouseMove;

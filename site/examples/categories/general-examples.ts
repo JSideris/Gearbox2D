@@ -1,5 +1,7 @@
+import { radialGravity } from "../radial-gravity.js";
 import Example from "../engine-wrapper.js";
 import gearbox from "gearbox2d";
+import { raycastInspectorExample } from "../queries/raycast-inspector.js";
 
 let nextId = 1;
 let impulseTimer = 0;
@@ -407,6 +409,8 @@ export const generalExamples = [
 		},
 	}),
 
+	raycastInspectorExample,
+
 	new Example({
 		// Force
 		name: "Force",
@@ -474,6 +478,38 @@ export const generalExamples = [
 			// Apply a force to the object.
 			obj.applyForce(dx * forceMagnitude, dy * forceMagnitude);
 		},
+	}),
+
+	new Example({
+		name: "Radial Gravity",
+		key: "radial-gravity",
+		description:
+			"A game-defined source attracts nearby bodies. Each fixed tick queries the surrounding circle and applies mass times acceleration. The three bodies have different masses and the same orbital speed.",
+		onInit: (world) => {
+			world.clear();
+			world.setGravity(0, 0);
+			world.createBody({
+				x: 5,
+				y: 5,
+				shape: gearbox.shapes.CIRCLE,
+				radius: 0.2,
+				type: gearbox.bodyTypes.FIXED_OBJECT,
+			});
+			for (let i = 0; i < 3; ++i) {
+				const angle = (i * Math.PI * 2) / 3;
+				world.createBody({
+					x: 5 + 2 * Math.cos(angle),
+					y: 5 + 2 * Math.sin(angle),
+					vx: -3.3 * Math.sin(angle),
+					vy: 3.3 * Math.cos(angle),
+					shape: gearbox.shapes.CIRCLE,
+					radius: 0.12 + i * 0.05,
+					mass: 1 << i,
+					linearDamping: 0,
+				});
+			}
+		},
+		...radialGravity,
 	}),
 
 	new Example({

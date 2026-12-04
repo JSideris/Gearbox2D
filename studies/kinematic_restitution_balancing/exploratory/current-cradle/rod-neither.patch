@@ -1,0 +1,22 @@
+diff --git a/cpp/src/solvers/distance-joint.cpp b/cpp/src/solvers/distance-joint.cpp
+index d0f5e23..ebe20e6 100644
+--- a/cpp/src/solvers/distance-joint.cpp
++++ b/cpp/src/solvers/distance-joint.cpp
+@@ -86,7 +86,7 @@ void DistanceJoint::preSolve(float dt) {
+ #ifdef GEARBOX_DISABLE_KRB
+     const bool useKrb = false;
+ #else
+-    const bool useKrb = bodyA->world.getHasKrb();
++    const bool useKrb = false;
+ #endif
+     if (useKrb) {
+     // Kinematic Restitution Balancing (KRB) for Distance Joint
+@@ -212,7 +212,7 @@ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+ #ifdef GEARBOX_DISABLE_KRB
+     const bool useKrb = false;
+ #else
+-    const bool useKrb = world.getHasKrb();
++    const bool useKrb = false;
+ #endif
+     V128 length = v128_make_f32(joints[0]->length, joints[1]->length, joints[2]->length, joints[3]->length);
+     V128 C = v128_sub_f32(dMag, length);

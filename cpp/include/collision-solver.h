@@ -4,6 +4,7 @@
 #include <cstdint>
 #include "vec2.h"
 
+class Fixture;
 class World;
 
 union ContactID {
@@ -53,6 +54,7 @@ private:
     int _indexA = 0;
     int _indexB = 0;
     float _dt = 0.0f;
+    static constexpr float speculativeTravelFraction = 0.25f;
     float _speculativeMargin = 0.0f;
     Vec2 _relativeVelocity;
 
@@ -63,6 +65,9 @@ private:
     void _swap();
     float closestPointsBetweenLines(const Vec2& p1, const Vec2& p2, const Vec2& p3, const Vec2& p4, Vec2& pointOnLine1, Vec2& pointOnLine2);
 
+    bool terrainContainsCentre(const Fixture*, const Fixture*) const;
+    bool terrainContacts(const Fixture*, const Fixture*);
+    bool terrainFace(const Fixture*, const Fixture*, const Vec2*, int);
     bool _solveAabbAabb();
     bool _solveAabbPoint();
     bool _solveAabbCircle();

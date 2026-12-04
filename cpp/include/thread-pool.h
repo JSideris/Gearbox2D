@@ -2,6 +2,7 @@
 #define THREAD_POOL_H
 
 #include <vector>
+#include <utility>
 #include <queue>
 #include <memory>
 #include <thread>
@@ -16,6 +17,7 @@ public:
     ThreadPool(size_t threads);
     ~ThreadPool();
 
+    void enqueueJob(std::function<void()> job);
     template<class F, class... Args>
     auto enqueue(F&& f, Args&&... args) -> std::future<typename std::invoke_result<F, Args...>::type>;
 
@@ -41,6 +43,7 @@ private:
     
     bool stop;
     size_t active_tasks;
+    std::exception_ptr jobError;
 };
 
 // The constructor just launches some amount of workers
@@ -66,13 +69,19 @@ inline ThreadPool::ThreadPool(size_t threads)
                         ++this->active_tasks;
                     }
 
-                    task();
+                    std::exception_ptr error;
+                    try {
+                        task();
+                    } catch (...) {
+                        error = std::current_exception();
+                    }
 
                     {
                         std::unique_lock<std::mutex> lock(this->queue_mutex);
 #ifdef GEARBOX_BROWSER_BENCH
                         ++completedTasks;
 #endif
+                        if (error && !jobError) jobError = error;
                         --this->active_tasks;
                         if(this->tasks.empty() && this->active_tasks == 0) {
                             this->wait_condition.notify_all();
@@ -94,25 +103,29 @@ auto ThreadPool::enqueue(F&& f, Args&&... args) -> std::future<typename std::inv
         );
         
     std::future<return_type> res = task->get_future();
+    enqueueJob([task] { (*task)(); });
+    return res;
+}
+
+inline void ThreadPool::enqueueJob(std::function<void()> job) {
     {
-        std::unique_lock<std::mutex> lock(queue_mutex);
-
-        // Don't allow enqueueing after stopping the pool
-        if(stop) {
-            throw std::runtime_error("enqueue on stopped ThreadPool");
-        }
-
-        tasks.emplace([task](){ (*task)(); });
+        std::lock_guard<std::mutex> lock(queue_mutex);
+        if (stop) throw std::runtime_error("enqueue on stopped ThreadPool");
+        tasks.emplace(std::move(job));
     }
     condition.notify_one();
-    return res;
 }
 
 inline void ThreadPool::wait() {
     std::unique_lock<std::mutex> lock(queue_mutex);
     wait_condition.wait(lock, [this]{ 
-        return this->tasks.empty() && this->active_tasks == 0; 
+        return this->tasks.empty() && this->active_tasks == 0;
     });
+    if (jobError) {
+        auto error = std::exchange(jobError, {});
+        lock.unlock();
+        std::rethrow_exception(error);
+    }
 }
 
 // The destructor joins all threads

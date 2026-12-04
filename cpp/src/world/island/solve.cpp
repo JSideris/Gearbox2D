@@ -5,6 +5,7 @@
 #include "spring-joint.h"
 #include "gear-joint.h"
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include "island-internal.h"
@@ -29,8 +30,40 @@ static void transferContactLoad(const ContactLoadPair& pair, std::vector<SolverD
     pair.support->normalImpulse += impulse;
 }
 
-void World::_colorIsland(Island& island) {
-    island.contactBatches.clear();
+// A weighted sum of unilateral normals is another feasible PGS direction.
+// Weight increases by each body's mass toward the fixed support. For aligned
+// rows the linear impulse is proportional to each body's mass. Rotation and
+// oblique normals enter the effective mass through the full Jacobian.
+static void transferSupportLoad(const Island& island, std::vector<SolverData>& bodies) {
+    for (const SupportPath& path : island.supportPaths) {
+        float speed = 0.f;
+        float lowerBound = -std::numeric_limits<float>::infinity();
+        for (size_t i = path.begin; i < path.end; ++i) {
+            const SupportRow& row = island.supportRows[i];
+            const SolverData& body = bodies[row.bodyIndex];
+            speed += row.axis.dot(body.v) + row.moment * body.w;
+            // Withdrawing normal load must leave enough support for the
+            // tangent impulse already applied at this point.
+            const auto& contact = *row.contact;
+            const float shearSupport = contact.staticFriction > 0.f
+                ? std::min(contact.normalImpulse, std::abs(contact.frictionImpulse) / contact.staticFriction)
+                : 0.f;
+            lowerBound = std::max(lowerBound, (shearSupport - contact.normalImpulse) / row.weight);
+        }
+        const float impulse = std::max(lowerBound, -speed * path.effectiveMass);
+        for (size_t i = path.begin; i < path.end; ++i) {
+            const SupportRow& row = island.supportRows[i];
+            SolverData& body = bodies[row.bodyIndex];
+            body.v += row.axis * (body.im * impulse);
+            body.w += row.moment * (body.iI * impulse);
+            row.contact->normalImpulse += row.weight * impulse;
+        }
+    }
+}
+
+void World::_colorIsland(Island& island, std::vector<uint64_t>& bodyBatchMasks) {
+    for (auto& batch : island.contactBatches) batch.clear();
+    if (island.contacts.empty()) island.contactBatches.clear();
     island.jointBatches.clear();
 
     if (island.contacts.empty() && island.joints.empty()) {
@@ -39,7 +72,7 @@ void World::_colorIsland(Island& island) {
 
     // 1. Color Contacts
     if (!island.contacts.empty()) {
-        std::vector<uint64_t> bodyBatchMasks(bodiesList.size(), 0);
+        bodyBatchMasks.resize(bodiesList.size());
         for (ContactConstraint* c : island.contacts) {
             uint64_t mask = 0;
             if (c->a->type != ObjectType::FIXED_OBJECT) mask |= bodyBatchMasks[c->a->worldIndex];
@@ -62,9 +95,28 @@ void World::_colorIsland(Island& island) {
         }
     }
 
+    while (!island.contactBatches.empty() && island.contactBatches.back().empty()) {
+        island.contactBatches.pop_back();
+    }
+
+    // A single joint has no other joint row to conflict with, even in a contact island.
+    if (island.joints.size() == 1) {
+        island.jointBatches.resize(1);
+        island.jointBatches.front().push_back(island.joints.front());
+        return;
+    }
+
     // 2. Color Joints
     if (!island.joints.empty()) {
-        std::vector<uint64_t> bodyBatchMasks(bodiesList.size(), 0);
+        // Dynamic bodies belong to one island. Only previous contact colors
+        // in this island can conflict with the independent joint coloring.
+#ifdef GEARBOX_BROWSER_BENCH
+        benchJointColorMaskEntries += bodiesList.size() - bodyBatchMasks.size();
+#endif
+        bodyBatchMasks.resize(bodiesList.size());
+        if (!island.contacts.empty()) {
+            for (Body* body : island.bodies) bodyBatchMasks[body->worldIndex] = 0;
+        }
         for (Joint* j : island.joints) {
             uint64_t mask = 0;
             
@@ -73,8 +125,8 @@ void World::_colorIsland(Island& island) {
             bodies[bodyCount++] = j->bodyA;
             bodies[bodyCount++] = j->bodyB;
             
-            GearJoint* gear = dynamic_cast<GearJoint*>(j);
-            if (gear) {
+            if (j->getType() == JointType::GEAR) {
+                auto* gear = static_cast<GearJoint*>(j);
                 bodies[bodyCount++] = gear->joint1->bodyA;
                 bodies[bodyCount++] = gear->joint1->bodyB;
                 bodies[bodyCount++] = gear->joint2->bodyA;
@@ -106,6 +158,22 @@ void World::_colorIsland(Island& island) {
             }
         }
     }
+}
+
+std::vector<Vec2> capturePrePgsVelocities(const Island& island, const std::vector<SolverData>& solverBodies,
+                                          std::vector<Vec2>& prePgsAll) {
+    // Only contact-chain restitution reads the island-local snapshot.
+    if (prePgsAll.empty()) return {};
+    std::vector<Vec2> prePgsV(island.contacts.empty() ? 0 : prePgsAll.size());
+    for (Body* b : island.bodies) {
+        if (!prePgsV.empty()) {
+            prePgsV[b->worldIndex] = solverBodies[b->worldIndex].v;
+        }
+        if (b->worldIndex >= 0 && static_cast<size_t>(b->worldIndex) < prePgsAll.size()) {
+            prePgsAll[b->worldIndex] = solverBodies[b->worldIndex].v;
+        }
+    }
+    return prePgsV;
 }
 
 void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std::vector<Vec2>& prePgsAll) {
@@ -144,13 +212,7 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
         }
     }
 
-    std::vector<Vec2> prePgsV(solverBodies.size());
-    for (Body* b : island.bodies) {
-        prePgsV[b->worldIndex] = solverBodies[b->worldIndex].v;
-        if (b->worldIndex >= 0 && static_cast<size_t>(b->worldIndex) < prePgsAll.size()) {
-            prePgsAll[b->worldIndex] = solverBodies[b->worldIndex].v;
-        }
-    }
+    const auto prePgsV = capturePrePgsVelocities(island, solverBodies, prePgsAll);
 
     // Apply warm starting impulses. Sleep zeros v; applying leftover
     // rest impulses (normal or friction) dumps them as KE. Keep the
@@ -170,6 +232,7 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
             continue;
         }
 
+        c->cachedFrictionImpulse = c->frictionImpulse;
         if (c->normalImpulse != 0 || c->frictionImpulse != 0) {
             Vec2 impulse = c->normal * c->normalImpulse + c->tangent * c->frictionImpulse;
             if (sA.im > 0) {
@@ -190,8 +253,8 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
     for (Joint* j : island.joints) {
         j->context.a = &getSolverBody(j->bodyA);
         j->context.b = &getSolverBody(j->bodyB);
-        GearJoint* gear = dynamic_cast<GearJoint*>(j);
-        if (gear) {
+        if (j->getType() == JointType::GEAR) {
+            auto* gear = static_cast<GearJoint*>(j);
             gear->context.a = &getSolverBody(gear->joint1->bodyA);
             gear->context.b = &getSolverBody(gear->joint1->bodyB);
             gear->context.c = &getSolverBody(gear->joint2->bodyA);
@@ -201,6 +264,7 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
 
     // Velocity Iterations
     auto solveIslandContacts = [&]() {
+        transferSupportLoad(island, solverBodies);
         for (const ContactLoadPair& pair : island.loadPairs) {
             transferContactLoad(pair, solverBodies);
         }
@@ -216,9 +280,36 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
         }
     };
 
+    const bool onlySprings = !island.joints.empty() && springJoints.size() == jointsMap.size();
+    const bool solvedColors = onlySprings && island.contacts.empty() && island.jointBatches.size() == 2 &&
+        SpringJoint::trySolveAlternatingColors(island.jointBatches, velocityIterations);
+    // Geometry and softness stay fixed between preSolve and position integration.
+    // Pack homogeneous four-row groups once per island solve. Impulses and
+    // body velocities remain live, including between contact and spring sweeps.
+    constexpr size_t inlineGroupCount = 8;
+    SpringJoint::BatchCoefficients local[inlineGroupCount];
+    std::vector<SpringJoint::BatchCoefficients> overflow;
+    auto* coefficients = local;
+    if (!solvedColors && onlySprings && island.joints.size() >= 4) {
+        const auto capacity = island.joints.size() / 4;
+        if (capacity > inlineGroupCount) {
+            overflow.resize(capacity);
+            coefficients = overflow.data();
+        }
+        size_t group = 0;
+        for (const auto& batch : island.jointBatches) {
+            for (size_t i = 0; i + 3 < batch.size(); i += 4) {
+                SpringJoint* rows[4];
+                for (int lane = 0; lane < 4; ++lane) rows[lane] = static_cast<SpringJoint*>(batch[i + lane]);
+                coefficients[group++] = SpringJoint::packCoefficients(rows);
+            }
+        }
+    }
+
     // Springs already ran before contacts; run them again so contacts-last PGS
     // does not fully cancel mouse joints or spring-pairs in overlapping islands.
     auto solveIslandSprings = [&]() {
+        size_t group = 0;
         for (const auto& batch : island.jointBatches) {
             for (size_t i = 0; i < batch.size(); ) {
                 if (i + 3 < batch.size()) {
@@ -226,23 +317,24 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
                     Joint* j1 = batch[i + 1];
                     Joint* j2 = batch[i + 2];
                     Joint* j3 = batch[i + 3];
-                    if (j0->getType() == JointType::SPRING &&
+                    if (onlySprings || (j0->getType() == JointType::SPRING &&
                         j1->getType() == JointType::SPRING &&
                         j2->getType() == JointType::SPRING &&
-                        j3->getType() == JointType::SPRING) {
+                        j3->getType() == JointType::SPRING)) {
                         SpringJoint* sjs[4] = {
                             static_cast<SpringJoint*>(j0),
                             static_cast<SpringJoint*>(j1),
                             static_cast<SpringJoint*>(j2),
                             static_cast<SpringJoint*>(j3)
                         };
-                        SpringJoint::solveFastSIMD(sjs);
+                        if (onlySprings) SpringJoint::solveFastSIMD(sjs, coefficients[group++]);
+                        else SpringJoint::solveFastSIMD(sjs);
                         i += 4;
                         continue;
                     }
                 }
                 Joint* joint = batch[i];
-                if (joint && joint->getType() == JointType::SPRING) {
+                if (onlySprings || joint->getType() == JointType::SPRING) {
                     joint->solveFast();
                 }
                 i++;
@@ -250,37 +342,39 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
         }
     };
 
-    bool islandHasSpringJoint = false;
-    for (Joint* j : island.joints) {
-        if (j && j->getType() == JointType::SPRING) {
-            islandHasSpringJoint = true;
-            break;
-        }
-    }
-
+    bool islandHasSpringJoint = onlySprings;
     bool islandHasHingeOrGear = false;
-    for (Joint* j : island.joints) {
-        if (j && (j->getType() == JointType::HINGE || j->getType() == JointType::GEAR)) {
-            islandHasHingeOrGear = true;
-            break;
-        }
-    }
-
     bool islandHasDistanceJoint = false;
-    for (Joint* j : island.joints) {
-        if (j && j->getType() == JointType::DISTANCE) {
-            islandHasDistanceJoint = true;
-            break;
+    if (!onlySprings) {
+        for (Joint* j : island.joints) {
+            if (j && j->getType() == JointType::SPRING) {
+                islandHasSpringJoint = true;
+                break;
+            }
         }
+
+        for (Joint* j : island.joints) {
+            if (j && (j->getType() == JointType::HINGE || j->getType() == JointType::GEAR)) {
+                islandHasHingeOrGear = true;
+                break;
+            }
+        }
+
+        for (Joint* j : island.joints) {
+            if (j && j->getType() == JointType::DISTANCE) {
+                islandHasDistanceJoint = true;
+                break;
+            }
+        }
+
     }
 
-    for (int iter = 0; iter < velocityIterations; ++iter) {
+    for (int iter = 0; !solvedColors && iter < velocityIterations; ++iter) {
         const bool iterOverlapping = islandHasOverlappingContact(island);
         const bool contactFreeMechanical =
             !overlapping && island.contacts.empty();
-        const bool runHingeFast =
-            islandHasHingeOrGear &&
-            (iterOverlapping || contactFreeMechanical);
+        // A second pin relies on the first for translation, even when all
+        // contacts are speculative. Always give hinges their velocity turn.
         const bool runGearFast =
             islandHasHingeOrGear &&
             (islandHasSpringJoint || contactFreeMechanical);
@@ -288,7 +382,8 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
             iterOverlapping || islandHasSpringJoint ||
             (islandHasHingeOrGear && !overlapping) ||
             islandHasDistanceJoint;
-        if (enterJointLoop) {
+        if (onlySprings) solveIslandSprings();
+        if (enterJointLoop && !onlySprings) {
         for (int springPass = 0; springPass < 2; ++springPass) {
         for (const auto& batch : island.jointBatches) {
             for (size_t i = 0; i < batch.size(); ) {
@@ -347,15 +442,13 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
                         j1->getType() == JointType::HINGE &&
                         j2->getType() == JointType::HINGE &&
                         j3->getType() == JointType::HINGE) {
-                        if (runHingeFast) {
-                            HingeJoint* hjs[4] = {
-                                static_cast<HingeJoint*>(j0),
-                                static_cast<HingeJoint*>(j1),
-                                static_cast<HingeJoint*>(j2),
-                                static_cast<HingeJoint*>(j3)
-                            };
-                            HingeJoint::solveFastSIMD(hjs);
-                        }
+                        HingeJoint* hjs[4] = {
+                            static_cast<HingeJoint*>(j0),
+                            static_cast<HingeJoint*>(j1),
+                            static_cast<HingeJoint*>(j2),
+                            static_cast<HingeJoint*>(j3)
+                        };
+                        HingeJoint::solveFastSIMD(hjs);
                         i += 4;
                         continue;
                     }
@@ -383,10 +476,6 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
                     i++;
                     continue;
                 }
-                if (!runHingeFast && joint->getType() == JointType::HINGE) {
-                    i++;
-                    continue;
-                }
                 if (!runGearFast && joint->getType() == JointType::GEAR) {
                     i++;
                     continue;
@@ -396,10 +485,10 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
             }
         }
         }
+        }
         if (iterOverlapping || islandHasSpringJoint) {
             solveIslandContacts();
             solveIslandSprings();
-        }
         }
         if (!iterOverlapping) {
             solveIslandContacts();
@@ -472,18 +561,23 @@ void World::_solveIslandPosition(Island& island, float dt, int substepIndex) {
         }
     }
 
-    // 3. Check if the island can go to sleep
+    checkIslandSleep(island, substepIndex);
+}
+
+void World::checkIslandSleep(Island& island, int substepIndex) {
     if (substepIndex == velocitySubSteps - 1) {
-        bool canIslandSleep = true;
+        const float maxTravel = timeStep * SLEEP_VELOCITY_THRESHOLD;
+        const float maxTurn = timeStep * SLEEP_ANGULAR_VELOCITY_THRESHOLD;
         for (Body* b : island.bodies) {
-            if (b->getSleepTimer() < b->sleepTimeRequired) {
-                canIslandSleep = false;
-                break;
-            }
+            if (b->getSleepTimer() < b->sleepTimeRequired) return;
+            // Position correction moves bodies after velocity integration. Use
+            // the complete frame, including all substeps, for the final decision.
+            const int i = b->worldIndex;
+            const float dx = b->getX() - liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_PREV_X)];
+            const float dy = b->getY() - liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_PREV_Y)];
+            const float dr = b->getRotation() - liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_PREV_R)];
+            if (dx * dx + dy * dy > maxTravel * maxTravel || std::abs(dr) > maxTurn) return;
         }
-        
-        if (canIslandSleep) {
-            island.canSleep = true;
-        }
+        island.canSleep = true;
     }
 }

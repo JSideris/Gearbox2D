@@ -1,0 +1,11 @@
+comparison,session,build,velocity_changes,end_horizontal_ke_ratio
+prespecialization,1,baseline,2048,0.2
+prespecialization,1,candidate,4096,1
+accepted,1,baseline,2048,0.2
+accepted,1,candidate,4096,1
+accepted,2,baseline,2048,0.2
+accepted,2,candidate,4096,1
+experimental,1,baseline,2048,0.2
+experimental,1,candidate,4096,1
+experimental,2,baseline,2048,0.2
+experimental,2,candidate,4096,1

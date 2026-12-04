@@ -4,6 +4,8 @@
 #include "constants.h"
 
 #include <chrono>
+#include <charconv>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef GEARBOX_DISABLE_KRB
@@ -68,18 +71,18 @@ struct SceneResult {
 	std::string error;
 };
 
-static SceneResult logCradle(const std::string& outDir, int seconds, int sampleEvery, float dt, bool datasetB) {
+static SceneResult logCradle(const std::string& outDir, int seconds, int sampleEvery, int hz, bool datasetB, int count, float releaseX) {
 	SceneResult result;
 	result.name = "cradle";
 
-	const int count = 5;
 	const float radius = 0.4f;
 	const float startY = -2.0f;
 	const float length = 4.0f;
 	const float spacing = radius * 2.01f;
 	const float restingY = startY + length;
 	const float gy = 9.8f;
-	const int totalSteps = seconds * 60;
+	const float dt = 1.f / hz;
+	const int totalSteps = seconds * hz;
 
 	World world;
 	world.setGravity(0.0f, gy);
@@ -97,8 +100,8 @@ static SceneResult logCradle(const std::string& outDir, int seconds, int sampleE
 		anchorOpts.properties["height"] = 0.2f;
 		world.createBody(anchorId, anchorOpts);
 
-		const float ballX = (i == 0) ? x - 3.0f : x;
-		const float ballY = (i == 0) ? startY + std::sqrt(length * length - 9.0f) : startY + length;
+		const float ballX = (i == 0) ? x - releaseX : x;
+		const float ballY = (i == 0) ? startY + std::sqrt(length * length - releaseX * releaseX) : startY + length;
 
 		emscripten_val ballOpts = bodyOptions(ballX, ballY, 1.0f);
 		ballOpts.properties["shape"] = (int)ObjectShape::CIRCLE;
@@ -130,6 +133,11 @@ static SceneResult logCradle(const std::string& outDir, int seconds, int sampleE
 	float pe0 = 0.0f;
 	sumMechanicalEnergy(world, gy, restingY, ke0, pe0, !datasetB);
 	const float e0 = datasetB ? pe0 : (ke0 + pe0);
+	if (e0 == 0.0f) {
+		result.ok = false;
+		result.error = "release energy rounds to zero, so E/E0 is undefined";
+		return result;
+	}
 
 	const std::filesystem::path path = std::filesystem::path(outDir) / (
 		datasetB
@@ -145,6 +153,7 @@ static SceneResult logCradle(const std::string& outDir, int seconds, int sampleE
 		<< " krb=" << (kKrbOn ? "on" : "off")
 		<< " dt=" << dt << " seconds=" << seconds
 		<< " sample_every=" << sampleEvery << " e0=" << e0
+		<< " balls=" << count << " release_x=" << releaseX
 		<< " velocity_iterations=" << world.getVelocityIterations()
 		<< " position_iterations=" << world.getPositionIterations()
 		<< (datasetB ? " meter=translational e0=pe_only engine=gearbox2d" : "")
@@ -156,7 +165,7 @@ static SceneResult logCradle(const std::string& outDir, int seconds, int sampleE
 	}
 
 	const auto wall0 = std::chrono::steady_clock::now();
-	const int progressEvery = std::max(sampleEvery, 60 * 60);
+	const int progressEvery = std::max(sampleEvery, 60 * hz);
 	for (int step = 0; step <= totalSteps; ++step) {
 		if (step % sampleEvery == 0) {
 			float ke = 0.0f;
@@ -190,7 +199,7 @@ static SceneResult logCradle(const std::string& outDir, int seconds, int sampleE
 	return result;
 }
 
-static SceneResult logBounceCircle(const std::string& outDir, int seconds, int sampleEvery, float dt, bool datasetB) {
+static SceneResult logBounceCircle(const std::string& outDir, int seconds, int sampleEvery, int hz, bool datasetB) {
 	if (datasetB) {
 		SceneResult skip;
 		skip.name = "bounce-circle";
@@ -207,7 +216,8 @@ static SceneResult logBounceCircle(const std::string& outDir, int seconds, int s
 	const float innerWidth = 10.0f;
 	const float innerHeight = 3.0f;
 	const float startY = -0.85f;
-	const int totalSteps = seconds * 60;
+	const float dt = 1.f / hz;
+	const int totalSteps = seconds * hz;
 
 	auto wallOpts = [&](float x, float y, float w, float h) {
 		emscripten_val options;
@@ -271,7 +281,7 @@ static SceneResult logBounceCircle(const std::string& outDir, int seconds, int s
 
 	const float escapeMargin = 0.25f;
 	const auto wall0 = std::chrono::steady_clock::now();
-	const int progressEvery = std::max(sampleEvery, 60 * 60);
+	const int progressEvery = std::max(sampleEvery, 60 * hz);
 	for (int step = 0; step <= totalSteps; ++step) {
 		if (std::abs(ball->getX()) > innerWidth / 2.0f + escapeMargin ||
 			std::abs(ball->getY()) > innerHeight / 2.0f + escapeMargin) {
@@ -305,7 +315,7 @@ static SceneResult logBounceCircle(const std::string& outDir, int seconds, int s
 	return result;
 }
 
-static SceneResult logFloorBounce(const std::string& outDir, int seconds, int sampleEvery, float dt, bool datasetB) {
+static SceneResult logFloorBounce(const std::string& outDir, int seconds, int sampleEvery, int hz, bool datasetB) {
 	SceneResult result;
 	result.name = "floor-bounce";
 
@@ -316,7 +326,8 @@ static SceneResult logFloorBounce(const std::string& outDir, int seconds, int sa
 	const float floorH = 1.0f;
 	const float radius = 0.5f;
 	const float yContact = floorY - floorH / 2.0f - radius;
-	const int totalSteps = seconds * 60;
+	const float dt = 1.f / hz;
+	const int totalSteps = seconds * hz;
 
 	World world;
 	world.setGravity(0.0f, gy);
@@ -425,9 +436,16 @@ static void printUsage(const char* argv0) {
 	std::cerr << "Usage: " << argv0
 			  << " --out <dir> [--seconds N] [--sample-every N] [--scene list] [--format a|b]\n"
 			  << "  Dataset A/C energy logger (KRB compile-time ablation).\n"
+			  << "  --hz N sets the step frequency (default 60). --balls N and --release-x X control the cradle.\n"
 			  << "  --scene is a comma list: cradle,bounce-circle,floor-bounce (default: all).\n"
 			  << "  --format a (default): writes <scene>-{krb|nokrb}.csv (rotational KE).\n"
 			  << "  --format b: Gearbox Dataset B rows (translational; PE-only e0 on cradle).\n";
+}
+
+static bool parseCount(std::string_view text, int& value) {
+    const char* end = text.data() + text.size();
+    auto parsed = std::from_chars(text.data(), end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
 }
 
 int main(int argc, char** argv) {
@@ -436,11 +454,21 @@ int main(int argc, char** argv) {
 	int seconds = 600;
 	int sampleEvery = 60;
 	bool datasetB = false;
-	const float dt = 1.0f / 60.0f;
+	int hz = 60;
+	int balls = 5;
+	float releaseX = 3.0f;
 
 	for (int i = 1; i < argc; ++i) {
 		if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
 			outDir = argv[++i];
+		} else if (std::strcmp(argv[i], "--hz") == 0 && i + 1 < argc) {
+			if (!parseCount(argv[++i], hz)) return 2;
+		} else if (std::strcmp(argv[i], "--balls") == 0 && i + 1 < argc) {
+			if (!parseCount(argv[++i], balls)) return 2;
+		} else if (std::strcmp(argv[i], "--release-x") == 0 && i + 1 < argc) {
+			char* end;
+			releaseX = std::strtof(argv[++i], &end);
+			if (*end || end == argv[i]) return 2;
 		} else if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
 			seconds = std::max(1, std::atoi(argv[++i]));
 		} else if (std::strcmp(argv[i], "--sample-every") == 0 && i + 1 < argc) {
@@ -466,6 +494,11 @@ int main(int argc, char** argv) {
 		}
 	}
 
+	if (hz < 1 || balls < 1 || balls > 100 || !std::isfinite(releaseX) ||
+		std::abs(releaseX) > 4.f || seconds > (INT_MAX - 1) / hz || hz > INT_MAX / 60) {
+		printUsage(argv[0]);
+		return 2;
+	}
 	std::error_code ec;
 	std::filesystem::create_directories(outDir, ec);
 	if (ec) {
@@ -483,13 +516,13 @@ int main(int argc, char** argv) {
 
 	std::vector<SceneResult> results;
 	if (sceneRequested(scenes, "cradle")) {
-		results.push_back(logCradle(outDir, seconds, sampleEvery, dt, datasetB));
+		results.push_back(logCradle(outDir, seconds, sampleEvery, hz, datasetB, balls, releaseX));
 	}
 	if (sceneRequested(scenes, "bounce-circle")) {
-		results.push_back(logBounceCircle(outDir, seconds, sampleEvery, dt, datasetB));
+		results.push_back(logBounceCircle(outDir, seconds, sampleEvery, hz, datasetB));
 	}
 	if (sceneRequested(scenes, "floor-bounce")) {
-		results.push_back(logFloorBounce(outDir, seconds, sampleEvery, dt, datasetB));
+		results.push_back(logFloorBounce(outDir, seconds, sampleEvery, hz, datasetB));
 	}
 	if (results.empty()) {
 		std::cerr << "no scenes selected (use cradle,bounce-circle,floor-bounce, or all)\n";

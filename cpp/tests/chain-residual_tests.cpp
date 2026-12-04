@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "world.h"
+#include "../src/world/island/island-internal.h"
 #include "body.h"
 #include "fixture.h"
 #include <cmath>
@@ -32,6 +33,44 @@ static emscripten_val createCircleOptions(float x, float y, float mass, bool fix
 	options.properties["angularDamping"] = 0.0f;
 	options.properties["canSleep"] = false;
 	return options;
+}
+
+TEST(ChainResidual, PendulumEnergyHistoryFollowsBodyLifetime) {
+	World world;
+	auto addBob = [&](int id, float x) {
+		world.createBody(id, createCircleOptions(x, 2, 1));
+		return world.getBody(id)->worldIndex;
+	};
+	int removed = addBob(1, 0);
+	int survivor = addBob(2, 3);
+	world.step();
+	world.setPendulumPeakMechE(removed, 4);
+	world.setPendulumPeakMechE(survivor, 7);
+	world.removeObject(1);
+	EXPECT_FLOAT_EQ(world.getPendulumPeakMechE(world.getBody(2)->worldIndex), 7);
+	EXPECT_FLOAT_EQ(world.getPendulumPeakMechE(addBob(3, 6)), 0);
+
+	world.clear();
+	EXPECT_FLOAT_EQ(world.getPendulumPeakMechE(addBob(1, 0)), 0);
+}
+
+TEST(ChainResidual, ContactFreeIslandOnlyUpdatesWorldVelocitySnapshot) {
+	World world;
+	world.createBody(1, createCircleOptions(0, 0, 1));
+	world.createBody(2, createCircleOptions(3, 0, 1));
+	Island island;
+	island.bodies.push_back(world.getBody(2));
+
+	std::vector<SolverData> solverBodies(2);
+	solverBodies[1].v = Vec2(3, -2);
+	std::vector<Vec2> worldSnapshot(2, Vec2(7, 8));
+	const auto local = capturePrePgsVelocities(island, solverBodies, worldSnapshot);
+
+	EXPECT_TRUE(local.empty());
+	EXPECT_FLOAT_EQ(worldSnapshot[0].x, 7);
+	EXPECT_FLOAT_EQ(worldSnapshot[0].y, 8);
+	EXPECT_FLOAT_EQ(worldSnapshot[1].x, 3);
+	EXPECT_FLOAT_EQ(worldSnapshot[1].y, -2);
 }
 
 TEST(ChainResidual, FloorBounceNotAChain) {
@@ -728,4 +767,87 @@ TEST(ChainResidual, LowRestitutionLineNeverApplies) {
 		EXPECT_EQ(world.getLastChainResidual().appliedPathCount, 0);
 		EXPECT_TRUE(std::isfinite(driver->getX()));
 	}
+}
+
+TEST(ChainResidual, ContactSnapshotStorageScalesWithLiveBodyIndices) {
+    World world;
+    world.createBody(1, createCircleOptions(0, 0, 1));
+    Island island;
+    island.bodies.push_back(world.getBody(1));
+    ContactConstraint contact{};
+    island.contacts.push_back(&contact);
+    std::vector<SolverData> solverCapacity(1024);
+    solverCapacity[0].v = Vec2(3, -2);
+    std::vector<Vec2> worldSnapshot(1);
+    const auto local = capturePrePgsVelocities(island, solverCapacity, worldSnapshot);
+    ASSERT_EQ(local.size(), worldSnapshot.size());
+    EXPECT_FLOAT_EQ(local[0].x, 3);
+    EXPECT_FLOAT_EQ(local[0].y, -2);
+}
+
+TEST(ChainResidual, ElasticPairExchangesNormalSpeedsInMovingFrames) {
+    for (float frame : {-3.f, 0.f, 2.f}) {
+        SCOPED_TRACE(frame);
+        World world;
+        world.setGravity(0, 0);
+        world.createBody(1, createCircleOptions(0, 0, 1));
+        world.createBody(2, createCircleOptions(0.99f, 0, 1));
+        Body* a = world.getBody(1);
+        Body* b = world.getBody(2);
+        a->setVelocity(Vec2(frame + 3.f, 0));
+        b->setVelocity(Vec2(frame - 1.f, 0));
+        a->setAngularVelocity(2.f);
+        world.step();
+        EXPECT_NEAR(a->getVelocityX(), frame - 1.f, 1e-5f);
+        EXPECT_NEAR(b->getVelocityX(), frame + 3.f, 1e-5f);
+        EXPECT_FLOAT_EQ(a->getAngularVelocity(), 2.f);
+    }
+}
+
+TEST(ChainResidual, EccentricImpactRetainsContactTorque) {
+    World world;
+    world.setGravity(0, 0);
+    auto box = createBoxOptions(0, 0, 1);
+    box["restitution"] = 1.f;
+    box["shape"] = int(ObjectShape::BOX);
+    box["sFriction"] = 0.f;
+    box["kFriction"] = 0.f;
+    world.createBody(1, box);
+    world.createBody(2, createCircleOptions(-.99f, .32f, 1));
+    world.getBody(2)->setVelocityX(4.f);
+    world.step();
+    EXPECT_EQ(world.getLastChainResidual().appliedPathCount, 0);
+    EXPECT_GT(std::abs(world.getBody(1)->getAngularVelocity()), 0.1f);
+}
+
+TEST(ChainResidual, DisabledRestitutionKeepsEqualPairInelastic) {
+    World world;
+    world.setGravity(0, 0);
+    world.setHasRestitution(false);
+    world.createBody(1, createCircleOptions(0, 0, 1));
+    world.createBody(2, createCircleOptions(.9999f, 0, 1));
+    world.getBody(1)->setVelocityX(4.f);
+    world.step();
+    EXPECT_NEAR(world.getBody(1)->getVelocityX(), 2.f, 1e-4f);
+    EXPECT_NEAR(world.getBody(2)->getVelocityX(), 2.f, 1e-4f);
+    EXPECT_EQ(world.getLastChainResidual().appliedPathCount, 0);
+}
+
+TEST(ChainResidual, CentralPairHonorsForceCompensatedLaunch) {
+    World world;
+    world.setTimeStep(1.f / 60.f);
+    world.setGravity(60, 0);
+    world.createBody(1, createCircleOptions(0, 0, 1));
+    world.createBody(2, createCircleOptions(.9999f, 0, 1));
+    Body* a = world.getBody(1);
+    Body* b = world.getBody(2);
+    a->setVelocityX(4.f);
+    b->setGravityScale(0.f);
+    world.step();
+    EXPECT_NEAR(a->getVelocityX() + b->getVelocityX(), 5.f, 1e-4f);
+#ifdef GEARBOX_DISABLE_KRB
+    EXPECT_NEAR(b->getVelocityX() - a->getVelocityX(), 5.f, 1e-4f);
+#else
+    EXPECT_NEAR(b->getVelocityX() - a->getVelocityX(), 4.f, 1e-4f);
+#endif
 }

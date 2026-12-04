@@ -7,6 +7,7 @@
 #include <vector>
 #include <array>
 #include <cmath>
+#include <limits>
 #include "world.h"
 #include "body.h"
 #include "fixture.h"
@@ -93,6 +94,113 @@ TEST(Nav, OpenGridGoesStraight) {
     ASSERT_EQ(r.pts.size(), 2u);
     EXPECT_DOUBLE_EQ(r.pts[0], 10.7);
     EXPECT_NEAR(r.length, 20.9, 1e-9);
+}
+
+TEST(Nav, WeightedGridTakesLongerRoadOnlyWhenCheaper) {
+    Scene s(1, 4.5, 1, 0, 0, 0, 0);
+    auto& g = *s.n->grid;
+    std::vector<double> weights(g.size(), 12.0);
+    for (int c = 1; c <= 7; c++) weights[1 * g.cols + c] = 1.0;
+    for (int r = 2; r <= 5; r++) {
+        weights[r * g.cols + 1] = 1.0;
+        weights[r * g.cols + 7] = 1.0;
+    }
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+    const Result road = oneShot(*s.n, -3, 1, 3, 1, nav::MODE_GRID);
+    ASSERT_EQ(road.status, nav::STATUS_PATH);
+    EXPECT_GT(road.length, 6.0);
+    double roadNorth = 1.0;
+    for (size_t i = 1; i < road.pts.size(); i += 2) roadNorth = std::min(roadNorth, road.pts[i]);
+    EXPECT_LE(roadNorth, -2.0);
+
+    std::fill(weights.begin(), weights.end(), 1.0);
+    weights[0] = 12.0; // Keep weighted smoothing active for the direct route.
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+    const Result direct = oneShot(*s.n, -3, 1, 3, 1, nav::MODE_GRID);
+    ASSERT_EQ(direct.status, nav::STATUS_PATH);
+    EXPECT_EQ(direct.pts, (std::vector<double>{3, 1}));
+    EXPECT_DOUBLE_EQ(direct.length, 6.0);
+}
+
+TEST(Nav, WeightedSmoothingShortcutsOnlyClearSegments) {
+    Scene s(1, 4.5, 1, 0, nav::GRID_RASTER_CENTERS, 0, 0);
+    auto& g = *s.n->grid;
+    std::vector<double> weights(g.size(), 1.0);
+    weights[0] = 12.0;
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+
+    const Result shortcut = oneShot(*s.n, -3, -2, 3, 1, nav::MODE_GRID);
+    ASSERT_EQ(shortcut.status, nav::STATUS_PATH);
+    EXPECT_EQ(shortcut.pts, (std::vector<double>{3, 1}));
+    EXPECT_NEAR(shortcut.length, std::hypot(6, 3), 1e-12);
+
+    // The straight diagonal touches only a corner of this cell.
+    const nav::Disc corner{0, -1, 0.15};
+    g.setDynamic(&corner, 1);
+    const Result aroundCorner = oneShot(*s.n, -3, -3, 3, 3, nav::MODE_GRID);
+    ASSERT_EQ(aroundCorner.status, nav::STATUS_PATH);
+    EXPECT_GT(aroundCorner.length, std::hypot(6, 6));
+    g.setDynamic(nullptr, 0);
+
+    // A request-only disc must also be visible to smoothing.
+    queue(*s.n, {{{-3, 0, 3, 0}}}, nav::MODE_GRID);
+    s.n->requestIn[7] = 1;
+    s.n->discIn[0] = 0; s.n->discIn[1] = 0; s.n->discIn[2] = 0.15;
+    ASSERT_EQ(s.n->findPaths(1e18, 0, 1), 1);
+    const Result aroundDisc = readResults(*s.n)[0];
+    ASSERT_EQ(aroundDisc.status, nav::STATUS_PATH);
+    EXPECT_GT(aroundDisc.length, 6.0);
+    EXPECT_EQ(g.dynamicLayers(), 0);
+}
+
+TEST(Nav, TerrainUpdatesRestartSlicedSearches) {
+    Scene s(1, 4.5, 1, 0, 0, 0, 0);
+    auto& g = *s.n->grid;
+    queue(*s.n, {{{-3, 0, 3, 0}}}, nav::MODE_GRID);
+    ASSERT_EQ(s.n->findPaths(2, 0, 1), 0);
+
+    std::vector<double> weights(g.size(), 1.0);
+    weights[g.indexOf(0, 0)] = 20.0;
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+    const auto version = g.staticVersion;
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+    EXPECT_EQ(g.staticVersion, version);
+    weights[0] = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(s.n->setTerrainWeights(weights));
+    EXPECT_FALSE(s.n->setTerrainWeights({1}));
+    EXPECT_EQ(g.staticVersion, version);
+    const Result fresh = oneShot(*s.n, -3, 0, 3, 0, nav::MODE_GRID);
+    ASSERT_EQ(fresh.status, nav::STATUS_PATH);
+    EXPECT_GT(fresh.length, 6.0);
+    ASSERT_EQ(s.n->findPaths(1e18, 0, 0), 1);
+    EXPECT_TRUE(readResults(*s.n)[0] == fresh);
+
+    s.n->buildHierarchy(4, 3);
+    for (int mode : {nav::MODE_HPA, nav::MODE_HPA_CORRIDOR}) {
+        EXPECT_EQ(oneShot(*s.n, -3, 0, 3, 0, mode).status, nav::STATUS_PATH);
+        queue(*s.n, {{{-3, 0, 3, 0}}}, mode);
+        ASSERT_EQ(s.n->findPaths(1e18, 0, 1), 1);
+        EXPECT_EQ(readResults(*s.n)[0].status, nav::STATUS_PATH);
+    }
+    ASSERT_TRUE(s.n->setTerrainWeights({}));
+    EXPECT_EQ(oneShot(*s.n, -3, 0, 3, 0, nav::MODE_HPA).status, nav::STATUS_PATH);
+    EXPECT_EQ(oneShot(*s.n, -3, 0, 3, 0, nav::MODE_HPA_CORRIDOR).status, nav::STATUS_PATH);
+    EXPECT_EQ(oneShot(*s.n, -3, 0, 3, 0, nav::MODE_GRID).pts, (std::vector<double>{3, 0}));
+}
+
+TEST(Nav, WeightedSmoothingKeepsOutsideEndpointLegs) {
+    Scene s(1, 4.5, 1, 0, nav::GRID_NEAREST_OUTSIDE_POINT, 0, 0);
+    auto& g = *s.n->grid;
+    std::vector<double> weights(g.size(), 1.0);
+    weights[0] = std::numeric_limits<double>::max();
+    ASSERT_TRUE(s.n->setTerrainWeights(weights));
+    s.n->buildHierarchy(16, 6);
+    for (int mode : {nav::MODE_GRID, nav::MODE_HPA, nav::MODE_HPA_CORRIDOR}) {
+        const Result path = oneShot(*s.n, -6, 0, 6, 0, mode);
+        ASSERT_EQ(path.status, nav::STATUS_PATH);
+        EXPECT_EQ(path.pts, (std::vector<double>{-3, 0, 3, 0, 6, 0}));
+        EXPECT_DOUBLE_EQ(path.length, 12.0);
+    }
 }
 
 TEST(Nav, WalledInHasNoPath) {
@@ -335,4 +443,170 @@ TEST(Nav, JsHypot) {
     EXPECT_EQ(nav::jsHypot(3, 4), 5);
     EXPECT_EQ(nav::jsHypot(0, 0), 0);
     EXPECT_EQ(nav::jsHypot(-1e300, 1e300), std::sqrt(2.0) * 1e300);
+}
+// The road crosses three wide openings away from their existing end entrances.
+TEST(Nav, HierarchicalRoadFollowsCheaperCrossingsAfterRepaint) {
+    for (int mode : {nav::MODE_GRID, nav::MODE_HPA, nav::MODE_HPA_CORRIDOR}) {
+        SCOPED_TRACE(mode);
+        World world;
+        auto& n = world.navSystem();
+        n.create(0, 0, 32, 8, 1, 0, nav::GRID_NO_BLOCK_EDGES);
+        n.buildHierarchy(8, 6);
+        auto row = [](int col, int sign) {
+            return 3 + sign * std::min({2, col - 1, 30 - col, std::abs(col - 12)});
+        };
+        auto paint = [&](int sign) {
+            std::vector<double> weights(32 * 8, 40);
+            for (int c = 1; c <= 30; c++) weights[row(c, sign) * 32 + c] = 1;
+            return n.setTerrainWeights(weights);
+        };
+        auto checkRoad = [&](const Result& path, int sign) {
+            ASSERT_EQ(path.status, nav::STATUS_PATH);
+            double x = 1.5, y = 3.5;
+            for (size_t i = 0; i < path.pts.size(); i += 2) {
+                const double dx = path.pts[i] - x, dy = path.pts[i + 1] - y;
+                const int samples = 2 * (1 + (int)(16 * std::hypot(dx, dy)));
+                for (int j = 0; j < samples; ++j) {
+                    const double t = (j + 0.5) / samples;
+                    ASSERT_EQ((int)(y + t * dy), row((int)(x + t * dx), sign));
+                }
+                x = path.pts[i];
+                y = path.pts[i + 1];
+            }
+            EXPECT_EQ(x, 30.5);
+            EXPECT_EQ(y, 3.5);
+        };
+        auto fresh = [&] { return oneShot(n, 1.5, 3.5, 30.5, 3.5, mode); };
+        ASSERT_TRUE(paint(1));
+        checkRoad(fresh(), 1);
+        queue(n, {{{1.5, 3.5, 30.5, 3.5}}}, mode);
+        EXPECT_EQ(n.findPaths(3, 0, 1), 0);
+        ASSERT_TRUE(paint(-1));
+        const Result edited = fresh();
+        checkRoad(edited, -1);
+        if (n.findPaths(1e18, 0, 0) == 1) EXPECT_TRUE(readResults(n)[0] == edited);
+        else ADD_FAILURE() << "Lost sliced request";
+        n.buildHierarchy(8, 6);
+        EXPECT_TRUE(fresh() == edited);
+    }
+}
+
+TEST(Nav, WeightedEntranceCapKeepsCheapestUnrepresentedStretches) {
+    World world;
+    auto& n = world.navSystem();
+    n.create(0, 0, 32, 16, 1, 0, nav::GRID_NO_BLOCK_EDGES);
+    std::vector<double> weights(n.grid->size(), 12);
+    for (int c : {15, 16}) {
+        for (int r : {0, 1, 4, 5, 8, 11}) weights[r * 32 + c] = r == 11 ? 1 : 2;
+    }
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    n.buildHierarchy(16, 6);
+    // The cheap stretch at 0 already has an entrance; 4 wins the equal-cost tie with 8.
+    std::vector<int> rows;
+    for (int r = 0; r < 16; ++r)
+        if (n.hierarchy->nodeOf[r * 32 + 15] >= 0) rows.push_back(r);
+    EXPECT_EQ(rows, (std::vector<int>{0, 4, 11, 15}));
+}
+
+TEST(Nav, WeightedHierarchyCoalescesEditsAndMatchesFullRebuild) {
+    World world;
+    auto& n = world.navSystem();
+    n.create(0, 0, 80, 16, 2, 0, nav::GRID_NO_BLOCK_EDGES);
+    n.buildHierarchy(8, 6);
+    auto& h = *n.hierarchy;
+    std::vector<double> weights(n.grid->size(), 2);
+    weights[0] = 1;
+    auto compareRebuild = [&] {
+        const auto version = h.version;
+        const auto expanded = h.buildExpanded;
+        n.sync();
+        EXPECT_EQ(h.version, version + 1);
+        nav::Hierarchy fresh(n.grid.get(), 8, 6);
+        EXPECT_EQ(h.nodeCell, fresh.nodeCell);
+        EXPECT_EQ(h.adjCost, fresh.adjCost);
+        EXPECT_EQ(h.adjPathCells, fresh.adjPathCells);
+        return h.buildExpanded - expanded < fresh.buildExpanded;
+    };
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    EXPECT_FALSE(compareRebuild());
+    weights[3 * 40 + 19] = 5; // interior
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    weights[4 * 40 + 7] = 1; // one side of a boundary
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    EXPECT_TRUE(compareRebuild());
+    const auto version = h.version;
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    EXPECT_FALSE(n.setTerrainWeights({0}));
+    n.sync();
+    EXPECT_EQ(h.version, version);
+    weights[0] = std::numeric_limits<double>::max();
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    EXPECT_FALSE(compareRebuild());
+    ASSERT_TRUE(n.setTerrainWeights({}));
+    EXPECT_FALSE(compareRebuild());
+}
+
+TEST(Nav, WeightedCorridorDetoursAroundMovingAndRequestLocalBlockers) {
+    World world;
+    auto& n = world.navSystem();
+    n.create(0, 0, 24, 8, 1, 0, nav::GRID_NO_BLOCK_EDGES | nav::GRID_RASTER_CENTERS);
+    std::vector<double> weights(n.grid->size(), 8);
+    std::fill_n(weights.begin() + 3 * 24, 24, 1);
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    n.buildHierarchy(8, 6);
+    auto route = [&](int mode) { return oneShot(n, 1.5, 3.5, 22.5, 3.5, mode); };
+    auto clear = route(nav::MODE_HPA_CORRIDOR);
+    ASSERT_EQ(clear.pts, (std::vector<double>{22.5, 3.5}));
+    const nav::Disc disc{12.5, 3.5, 0.25};
+    n.grid->setDynamic(&disc, 1);
+    auto detour = route(nav::MODE_HPA_CORRIDOR);
+    ASSERT_EQ(detour.status, nav::STATUS_PATH);
+    EXPECT_GT(detour.length, clear.length);
+    nav::Vec last{1.5, 3.5};
+    for (size_t i = 0; i < detour.pts.size(); i += 2) {
+        nav::Vec next{detour.pts[i], detour.pts[i + 1]};
+        EXPECT_TRUE(n.grid->walkable(last, next, false));
+        last = next;
+    }
+    EXPECT_TRUE(route(nav::MODE_HPA) == clear);
+    n.grid->setDynamic(nullptr, 0);
+    EXPECT_TRUE(route(nav::MODE_HPA_CORRIDOR) == clear);
+    for (int mode : {nav::MODE_HPA, nav::MODE_HPA_CORRIDOR}) {
+        queue(n, {{{1.5, 3.5, 22.5, 3.5}}}, mode);
+        n.requestIn[7] = 1;
+        n.discIn[0] = disc.x; n.discIn[1] = disc.y; n.discIn[2] = disc.r;
+        ASSERT_EQ(n.findPaths(1e18, 0, 1), 1);
+        EXPECT_TRUE(readResults(n)[0] == (mode == nav::MODE_HPA ? clear : detour));
+    }
+}
+
+TEST(Nav, HierarchyEdgesCostTheSameAsTheirGridStepsInEitherDirection) {
+    World world;
+    auto& n = world.navSystem();
+    n.create(0, 0, 32, 16, 0.5, 0, nav::GRID_NO_BLOCK_EDGES);
+    std::vector<double> weights(n.grid->size());
+    for (int i = 0; i < n.grid->size(); ++i) weights[i] = 1 + (i % 13) * 0.5;
+    ASSERT_TRUE(n.setTerrainWeights(weights));
+    n.buildHierarchy(8, 6);
+    const auto& h = *n.hierarchy;
+    for (int node = 0; node < h.nodeCount(); ++node) {
+        for (int edge = h.adjStart[node]; edge < h.adjStart[node + 1]; ++edge) {
+            int from = h.nodeCell[node];
+            const int goal = h.nodeCell[h.adjNode[edge]];
+            const int length = h.adjPathLen[edge];
+            double cost = 0;
+            for (int step = 1; step < std::max(length, 2); ++step) {
+                const int to = length ? h.adjPathCells[h.adjPathStart[edge] + step] : goal;
+                int nodes[8];
+                double costs[8];
+                const int count = n.grid->neighborsInto(from, nodes, costs);
+                const auto* it = std::find(nodes, nodes + count, to);
+                ASSERT_NE(it, nodes + count);
+                cost += costs[it - nodes];
+                from = to;
+            }
+            ASSERT_EQ(from, goal);
+            EXPECT_NEAR(h.adjCost[edge], cost, cost * 1e-12);
+        }
+    }
 }

@@ -19,7 +19,6 @@ World::World() : collisionSolver(*this) {
     liveFixtureIntData.resize(MAX_FIXTURES * FIXTURE_IDATA_EPO, 0);
     contactConstraints.reserve(1000);
     solverBodies.resize(MAX_BODIES);
-    solverBodyActive.resize(MAX_BODIES, 0);
     nextFixtureId = 1;
 #ifdef GEARBOX_MT
 #ifdef __EMSCRIPTEN__
@@ -49,7 +48,10 @@ int World::createBody(int id, emscripten_val options) {
     bodiesMap[id] = body;
     if (id >= (int)_idToBody.size()) _idToBody.resize(id + 1, nullptr);
     _idToBody[id] = body;
+    awakeJointGraphValid = false;
     bodiesList.push_back(body);
+    pendulumPeakMechE.push_back(0.0f);
+    if (forceFields) forceFields->previousLoads.emplace_back();
 
     // Support atomic creation of multiple fixtures
     if (!options["fixtures"].isUndefined()) {
@@ -84,6 +86,7 @@ int World::createFixture(int bodyId, int fixtureId, emscripten_val options, bool
     fixturesList.push_back(fixture);
     
     body->addFixture(fixture, recomputeMass);
+    fixtureGeometryChanged(bodyId);
     fixture->updateAabb(1);
 
     fixture->bvhNode = bvh.insert(fixture->aabb, fixture, fixture->getCollisionProperties());
@@ -92,12 +95,43 @@ int World::createFixture(int bodyId, int fixtureId, emscripten_val options, bool
     return fixture->worldIndex;
 }
 
+void World::releaseFixtureSlot(Fixture* fixture) {
+    int fIdx = fixture->worldIndex;
+    if (fIdx != -1 && fIdx < (int)fixturesList.size()) {
+        int lastIdx = (int)fixturesList.size() - 1;
+        if (fIdx != lastIdx) {
+            // Swap pointers in list
+            std::swap(fixturesList[fIdx], fixturesList[lastIdx]);
+
+            // Swap data in SoA arrays
+            for (int i = 0; i < FIXTURE_IDATA_EPO; ++i) {
+                liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fIdx, i)] = liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(lastIdx, i)];
+            }
+            for (int i = 0; i < FIXTURE_FDATA_EPO; ++i) {
+                liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(fIdx, i)] = liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(lastIdx, i)];
+            }
+
+            // Update the index of the fixture that was moved from the end to fIdx
+            fixturesList[fIdx]->worldIndex = fIdx;
+        }
+
+        fixturesList.pop_back();
+        // In SoA, we don't pop_back from data vectors as they are fixed size.
+    }
+    fixturesMap.erase(fixture->id);
+    if (fixture->id < (int)_idToFixture.size()) _idToFixture[fixture->id] = nullptr;
+    delete fixture;
+}
+
 int World::removeObject(int id) {
     auto itBody = bodiesMap.find(id);
     if (itBody == bodiesMap.end()) return -1;
 
     Body* body = itBody->second;
     int bIdx = body->worldIndex;
+    buoyantBodies.erase(body);
+    hasActiveBuoyancy = waterDensity > 0 && !buoyantBodies.empty();
+    aeroBodies.erase(body);
     if (navSys) navSys->onBodyRemoved(body);
     
     // Remove joints
@@ -116,31 +150,7 @@ int World::removeObject(int id) {
             fixture->bvhNode = nullptr;
         }
         
-        int fIdx = fixture->worldIndex;
-        if (fIdx != -1 && fIdx < (int)fixturesList.size()) {
-            int lastIdx = (int)fixturesList.size() - 1;
-            if (fIdx != lastIdx) {
-                // Swap pointers in list
-                std::swap(fixturesList[fIdx], fixturesList[lastIdx]);
-                
-                // Swap data in SoA arrays
-                for (int i = 0; i < FIXTURE_IDATA_EPO; ++i) {
-                    liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(fIdx, i)] = liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(lastIdx, i)];
-                }
-                for (int i = 0; i < FIXTURE_FDATA_EPO; ++i) {
-                    liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(fIdx, i)] = liveFixtureFloatData[GET_FIXTURE_FDATA_INDEX(lastIdx, i)];
-                }
-                
-                // Update the index of the fixture that was moved from the end to fIdx
-                fixturesList[fIdx]->worldIndex = fIdx;
-            }
-            
-            fixturesList.pop_back();
-            // In SoA, we don't pop_back from data vectors as they are fixed size.
-        }
-        fixturesMap.erase(fixture->id);
-        if (fixture->id < (int)_idToFixture.size()) _idToFixture[fixture->id] = nullptr;
-        delete fixture;
+        releaseFixtureSlot(fixture);
     }
 
     // Scrub contact tracking state for this body and its fixtures
@@ -194,6 +204,14 @@ int World::removeObject(int id) {
         }
 
         // Just pop from the pointer list
+        awakeJointGraphValid = false;
+        if (forceFields) {
+            auto& loads = forceFields->previousLoads;
+            loads[bIdx] = loads.back();
+            loads.pop_back();
+        }
+        pendulumPeakMechE[bIdx] = pendulumPeakMechE.back();
+        pendulumPeakMechE.pop_back();
         bodiesList.pop_back();
         // In SoA, we don't pop_back from data vectors
     }
@@ -205,6 +223,15 @@ int World::removeObject(int id) {
 }
 
 void World::clear() {
+    buoyantBodies.clear();
+    waterDensity = 0;
+    waterDrag = false;
+    hasActiveBuoyancy = false;
+    aeroBodies.clear();
+    airGrid.reset();
+    air = {};
+    soundSpeed = 343;
+    forceFields.reset();
     if (navSys) navSys->onWorldCleared();
     jointsMap.clear();
     distanceJoints.clear();
@@ -215,6 +242,12 @@ void World::clear() {
     bodyContactCounts.clear();
     resolvedImpulses.clear();
     warmStartImpulses.clear();
+    bodyToContacts.clear();
+    awakeJointGraphValid = false;
+    std::vector<Island>().swap(islandScratch);
+#ifdef GEARBOX_MT
+    springWork.clear();
+#endif
     _idToBody.clear();
     _idToFixture.clear();
     bvh.clear();
@@ -223,6 +256,7 @@ void World::clear() {
     fixturesMap.clear();
     for (auto* body : bodiesList) delete body;
     bodiesList.clear();
+    pendulumPeakMechE.clear();
     bodiesMap.clear();
     // Do NOT clear the SoA data vectors; their size should remain fixed at MAX_BODIES/MAX_FIXTURES
     std::fill(liveBodyFloatData.begin(), liveBodyFloatData.end(), 0.0f);

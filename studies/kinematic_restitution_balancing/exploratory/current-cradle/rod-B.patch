@@ -1,0 +1,22 @@
+diff --git a/cpp/src/solvers/distance-joint.cpp b/cpp/src/solvers/distance-joint.cpp
+index d0f5e23..41cf12c 100644
+--- a/cpp/src/solvers/distance-joint.cpp
++++ b/cpp/src/solvers/distance-joint.cpp
+@@ -103,7 +103,7 @@ void DistanceJoint::preSolve(float dt) {
+     float v_bias_sq = v_bias_ideal * v_bias_ideal;
+     float adjusted_v_bias_sq = std::max(0.0f, v_bias_sq - workTerm);
+     float v_bias_actual = std::sqrt(adjusted_v_bias_sq);
+-    bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn;
++    bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual);
+     } else {
+     bias = BAUMGARTE_FACTOR * C / dt;
+     }
+@@ -243,7 +243,7 @@ void DistanceJoint::preSolveSIMD(DistanceJoint** joints, float dt) {
+     V128 v_bias_ideal_gt_zero = v128_gt_f32(v_bias_ideal, zero_v);
+     V128 v_bias_actual_signed = v128_select(v_bias_ideal_gt_zero, v_bias_actual, v128_neg_f32(v_bias_actual));
+     
+-    bias = v128_sub_f32(v_bias_actual_signed, forceVn);
++    bias = v_bias_actual_signed;
+     } else {
+     bias = v128_div_f32(v128_mul_f32(baumgarte_v, C), dt_v);
+     }

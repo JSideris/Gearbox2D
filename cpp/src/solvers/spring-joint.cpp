@@ -1,4 +1,6 @@
 #include "spring-joint.h"
+#include <cstring>
+#include <type_traits>
 #include "body.h"
 #include "world.h"
 #include "constants.h"
@@ -7,6 +9,20 @@
 #include <cmath>
 
 namespace {
+
+// In the uncapped axial row the impulse is -dt * (k*x + R*v_next).
+// R >= dt*k/2 pays for the potential energy of the endpoint position update.
+// 2*zeta^2 is the first correction in the isolated mode's exponential decay.
+// Restore the full implicit term by omega*dt = 2, the undamped explicit limit.
+template<class T, class Min, class Max>
+T springResistance(T physicalDamping, T stepStiffness, T halfOmegaDt, T dampingRatio,
+                   T stretchInCorrectionLengths, T one, T half, Min min, Max max) {
+    const T decayTerm = (dampingRatio + dampingRatio) * dampingRatio;
+    const T fraction = min(one, max(decayTerm, halfOmegaDt * halfOmegaDt));
+    const T resistance = max(half * stepStiffness, physicalDamping + fraction * stepStiffness);
+    // Keep the existing bias speed limit and the static loads it can support.
+    return min(physicalDamping + stepStiffness, max(resistance, stretchInCorrectionLengths * stepStiffness));
+}
 
 float krbRestingPositionScale(float relativeVn, float forceVn, float expectedDisplacement, float dt) {
 	if (expectedDisplacement <= 1e-8f || dt <= 0.0f) {
@@ -56,7 +72,8 @@ float springWakeBiasScale(Body* a, Body* b, const Vec2& rA, const Vec2& rB, cons
 #endif
 }
 
-bool skipSpringSolveOnSupportedWake(Body* a, Body* b, float stretch, float dt) {
+template<class Stretch>
+bool skipSpringSolveOnSupportedWake(Body* a, Body* b, float dt, Stretch stretch) {
 	if (!a || !b || dt <= 0.0f) {
 		return false;
 	}
@@ -67,7 +84,7 @@ bool skipSpringSolveOnSupportedWake(Body* a, Body* b, float stretch, float dt) {
 	if (a->getInverseMass() > 0.0f && b->getInverseMass() > 0.0f) {
 		return true;
 	}
-	return std::abs(stretch) < PENETRATION_SLOP;
+	return std::abs(stretch()) < PENETRATION_SLOP;
 }
 
 } // namespace
@@ -77,8 +94,8 @@ SpringJoint::SpringJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchorB, f
 
 void SpringJoint::preSolve(float dt) {
     _dt = dt;
-    rA = localAnchorA.rotate(bodyA->getRotation());
-    rB = localAnchorB.rotate(bodyB->getRotation());
+    rA = (localAnchorA.x == 0.f && localAnchorA.y == 0.f) ? Vec2{} : localAnchorA.rotate(bodyA->getRotation());
+    rB = (localAnchorB.x == 0.f && localAnchorB.y == 0.f) ? Vec2{} : localAnchorB.rotate(bodyB->getRotation());
     Vec2 d = (bodyB->getPosition() + rB) - (bodyA->getPosition() + rA);
     float dMag = d.magnitude();
     if (dMag > 1e-4f) {
@@ -104,9 +121,14 @@ void SpringJoint::preSolve(float dt) {
         float invK = (k > 0.0f) ? 1.0f / k : 0.0f;
         float d_coeff = 2.0f * invK * dampingRatio * omega;
         float k_coeff = invK * omega * omega;
-        gamma = dt * (d_coeff + dt * k_coeff);
+        const float stretch = dMag - length;
+        // Negative damping is authored energy input. Keep its previous implicit response.
+        const float passiveRatio = dampingRatio < 0.f ? 1.f : dampingRatio;
+        gamma = dt * springResistance(d_coeff, dt * k_coeff, 0.5f * omega * dt, passiveRatio,
+            std::abs(stretch) / MAX_POSITION_CORRECTION, 1.f, 0.5f,
+            [](float a, float b) { return std::min(a, b); }, [](float a, float b) { return std::max(a, b); });
         gamma = (gamma > 0.0f) ? 1.0f / gamma : 0.0f;
-        bias = (dMag - length) * dt * k_coeff * gamma;
+        bias = stretch * dt * k_coeff * gamma;
         const float maxBias = MAX_POSITION_CORRECTION / std::max(dt, 1e-6f);
         if (std::abs(bias) > maxBias) {
             bias = (bias > 0.0f) ? maxBias : -maxBias;
@@ -120,7 +142,7 @@ void SpringJoint::preSolve(float dt) {
         mass = (k > 0.0f) ? 1.0f / k : 0.0f;
     }
     const float stretch = dMag - length;
-    if (!skipSpringSolveOnSupportedWake(bodyA, bodyB, stretch, dt)) {
+    if (!skipSpringSolveOnSupportedWake(bodyA, bodyB, dt, [stretch] { return stretch; })) {
         Vec2 p = normal * impulse;
         bodyA->setVelocityInternal(bodyA->getVelocity() - p * imA);
         bodyA->setAngularVelocityInternal(bodyA->getAngularVelocity() - rA.cross(p) * iIA);
@@ -169,15 +191,19 @@ void SpringJoint::preSolveSIMD(SpringJoint** joints, float dt) {
     V128 localAnchorBx = v128_make_f32(joints[0]->localAnchorB.x, joints[1]->localAnchorB.x, joints[2]->localAnchorB.x, joints[3]->localAnchorB.x);
     V128 localAnchorBy = v128_make_f32(joints[0]->localAnchorB.y, joints[1]->localAnchorB.y, joints[2]->localAnchorB.y, joints[3]->localAnchorB.y);
 
-    V128 cosA = v128_cos_f32(thetaA);
-    V128 sinA = v128_sin_f32(thetaA);
-    V128 cosB = v128_cos_f32(thetaB);
-    V128 sinB = v128_sin_f32(thetaB);
-
-    V128 rAx = v128_rotate_x_f32(localAnchorAx, localAnchorAy, cosA, sinA);
-    V128 rAy = v128_rotate_y_f32(localAnchorAx, localAnchorAy, cosA, sinA);
-    V128 rBx = v128_rotate_x_f32(localAnchorBx, localAnchorBy, cosB, sinB);
-    V128 rBy = v128_rotate_y_f32(localAnchorBx, localAnchorBy, cosB, sinB);
+    auto rotateAnchors = [&](V128 x, V128 y, V128 angle, V128& rx, V128& ry) {
+        if (v128_all_true(v128_and(v128_eq_f32(x, zero_v), v128_eq_f32(y, zero_v)))) {
+            rx = ry = zero_v;
+            return;
+        }
+        const V128 c = v128_cos_f32(angle);
+        const V128 sn = v128_sin_f32(angle);
+        rx = v128_rotate_x_f32(x, y, c, sn);
+        ry = v128_rotate_y_f32(x, y, c, sn);
+    };
+    V128 rAx, rAy, rBx, rBy;
+    rotateAnchors(localAnchorAx, localAnchorAy, thetaA, rAx, rAy);
+    rotateAnchors(localAnchorBx, localAnchorBy, thetaB, rBx, rBy);
 
     V128 dx = v128_sub_f32(v128_add_f32(pBx, rBx), v128_add_f32(pAx, rAx));
     V128 dy = v128_sub_f32(v128_add_f32(pBy, rBy), v128_add_f32(pAy, rAy));
@@ -226,10 +252,15 @@ void SpringJoint::preSolveSIMD(SpringJoint** joints, float dt) {
     V128 d_coeff = v128_mul_f32(v128_mul_f32(v128_splat_f32(2.0f), invK), v128_mul_f32(dampingRatio, omega));
     V128 k_coeff = v128_mul_f32(invK, v128_mul_f32(omega, omega));
     
-    V128 gamma = v128_mul_f32(dt_v, v128_add_f32(d_coeff, v128_mul_f32(dt_v, k_coeff)));
+    const V128 stretch = v128_sub_f32(dMag, length);
+    const V128 half = v128_splat_f32(0.5f);
+    const V128 passiveRatio = v128_select(v128_lt_f32(dampingRatio, zero_v), one_v, dampingRatio);
+    V128 gamma = dt_v * springResistance(d_coeff, dt_v * k_coeff, half * omega * dt_v, passiveRatio,
+        v128_abs_f32(stretch) * v128_splat_f32(1.f / MAX_POSITION_CORRECTION), one_v, half,
+        [](V128 a, V128 b) { return v128_min_f32(a, b); }, [](V128 a, V128 b) { return v128_max_f32(a, b); });
     gamma = v128_select(v128_gt_f32(gamma, zero_v), v128_div_f32(one_v, gamma), zero_v);
     
-    V128 bias = v128_mul_f32(v128_sub_f32(dMag, length), v128_mul_f32(dt_v, v128_mul_f32(k_coeff, gamma)));
+    V128 bias = v128_mul_f32(stretch, v128_mul_f32(dt_v, v128_mul_f32(k_coeff, gamma)));
     V128 maxBias = v128_div_f32(v128_splat_f32(MAX_POSITION_CORRECTION), dt_v);
     V128 negMaxBias = v128_mul_f32(maxBias, v128_splat_f32(-1.0f));
     bias = v128_select(isSpring, v128_min_f32(maxBias, v128_max_f32(negMaxBias, bias)), bias);
@@ -270,7 +301,7 @@ void SpringJoint::preSolveSIMD(SpringJoint** joints, float dt) {
         joints[i]->lastNormal = joints[i]->normal;
         joints[i]->hasLastNormal = true;
 
-        if (skipSpringSolveOnSupportedWake(joints[i]->bodyA, joints[i]->bodyB, stretch, dt)) {
+        if (skipSpringSolveOnSupportedWake(joints[i]->bodyA, joints[i]->bodyB, dt, [stretch] { return stretch; })) {
             continue;
         }
 
@@ -293,8 +324,9 @@ void SpringJoint::preSolveSIMD(SpringJoint** joints, float dt) {
 
 
 void SpringJoint::solve() {
-    const float stretch = ((bodyB->getPosition() + rB) - (bodyA->getPosition() + rA)).magnitude() - length;
-    if (skipSpringSolveOnSupportedWake(bodyA, bodyB, stretch, _dt)) {
+    if (skipSpringSolveOnSupportedWake(bodyA, bodyB, _dt, [&] {
+        return ((bodyB->getPosition() + rB) - (bodyA->getPosition() + rA)).magnitude() - length;
+    })) {
         return;
     }
     Vec2 vA = bodyA->getVelocity(), vB = bodyB->getVelocity();
@@ -318,8 +350,9 @@ void SpringJoint::solve() {
 }
 
 void SpringJoint::solveFast() {
-    const float stretch = ((bodyB->getPosition() + rB) - (bodyA->getPosition() + rA)).magnitude() - length;
-    if (skipSpringSolveOnSupportedWake(bodyA, bodyB, stretch, _dt)) {
+    if (skipSpringSolveOnSupportedWake(bodyA, bodyB, _dt, [&] {
+        return ((bodyB->getPosition() + rB) - (bodyA->getPosition() + rA)).magnitude() - length;
+    })) {
         return;
     }
     SolverData& sA = *static_cast<SolverData*>(context.a);
@@ -350,34 +383,69 @@ void SpringJoint::solveFast() {
     }
 }
 
-void SpringJoint::solveFastSIMD(SpringJoint** joints) {
-#if HWY_TARGET != HWY_SCALAR
+SpringJoint::BatchCoefficients SpringJoint::packCoefficients(SpringJoint** joints) {
     bool anySkip = false;
     for (int i = 0; i < 4; ++i) {
-        const float stretch = ((joints[i]->bodyB->getPosition() + joints[i]->rB) -
-            (joints[i]->bodyA->getPosition() + joints[i]->rA)).magnitude() - joints[i]->length;
-        if (skipSpringSolveOnSupportedWake(joints[i]->bodyA, joints[i]->bodyB, stretch, joints[i]->_dt)) {
+        const SpringJoint& joint = *joints[i];
+        if (skipSpringSolveOnSupportedWake(joint.bodyA, joint.bodyB, joint._dt, [&] {
+            return ((joint.bodyB->getPosition() + joint.rB) -
+                    (joint.bodyA->getPosition() + joint.rA)).magnitude() - joint.length;
+        })) {
             anySkip = true;
             break;
         }
     }
-    if (anySkip) {
+    bool centered = true;
+    for (int i = 0; i < 4; ++i) {
+        const SpringJoint& joint = *joints[i];
+        centered &= joint.rA.x == 0 && joint.rA.y == 0 && joint.rB.x == 0 && joint.rB.y == 0;
+    }
+    return {
+        v128_make_f32(joints[0]->mass, joints[1]->mass, joints[2]->mass, joints[3]->mass),
+        v128_make_f32(joints[0]->bias, joints[1]->bias, joints[2]->bias, joints[3]->bias),
+        v128_make_f32(joints[0]->gamma, joints[1]->gamma, joints[2]->gamma, joints[3]->gamma),
+        v128_make_f32(joints[0]->normal.x, joints[1]->normal.x, joints[2]->normal.x, joints[3]->normal.x),
+        v128_make_f32(joints[0]->normal.y, joints[1]->normal.y, joints[2]->normal.y, joints[3]->normal.y),
+        v128_make_f32(joints[0]->rA.x, joints[1]->rA.x, joints[2]->rA.x, joints[3]->rA.x),
+        v128_make_f32(joints[0]->rA.y, joints[1]->rA.y, joints[2]->rA.y, joints[3]->rA.y),
+        v128_make_f32(joints[0]->rB.x, joints[1]->rB.x, joints[2]->rB.x, joints[3]->rB.x),
+        v128_make_f32(joints[0]->rB.y, joints[1]->rB.y, joints[2]->rB.y, joints[3]->rB.y),
+        anySkip, centered
+    };
+}
+
+void SpringJoint::solveFastSIMD(SpringJoint** joints) {
+    solveFastSIMD(joints, packCoefficients(joints));
+}
+
+void SpringJoint::solveFastSIMD(SpringJoint** joints, const BatchCoefficients& coefficients) {
+#if HWY_TARGET != HWY_SCALAR
+    if (coefficients.supportedWake) {
         for (int i = 0; i < 4; ++i) {
             joints[i]->solveFast();
         }
         return;
     }
 
-    V128 mass = v128_make_f32(joints[0]->mass, joints[1]->mass, joints[2]->mass, joints[3]->mass);
-    V128 bias = v128_make_f32(joints[0]->bias, joints[1]->bias, joints[2]->bias, joints[3]->bias);
-    V128 gamma = v128_make_f32(joints[0]->gamma, joints[1]->gamma, joints[2]->gamma, joints[3]->gamma);
+    if (coefficients.centered) solveFour<true>(joints, coefficients);
+    else solveFour<false>(joints, coefficients);
+#else
+    for (int i = 0; i < 4; ++i) joints[i]->solveFast();
+#endif
+}
+
+template<bool Centered>
+void SpringJoint::solveFour(SpringJoint** joints, const BatchCoefficients& coefficients) {
+    const V128 mass = coefficients.mass;
+    const V128 bias = coefficients.bias;
+    const V128 gamma = coefficients.gamma;
     V128 impulse = v128_make_f32(joints[0]->impulse, joints[1]->impulse, joints[2]->impulse, joints[3]->impulse);
-    V128 normalX = v128_make_f32(joints[0]->normal.x, joints[1]->normal.x, joints[2]->normal.x, joints[3]->normal.x);
-    V128 normalY = v128_make_f32(joints[0]->normal.y, joints[1]->normal.y, joints[2]->normal.y, joints[3]->normal.y);
-    V128 rAx = v128_make_f32(joints[0]->rA.x, joints[1]->rA.x, joints[2]->rA.x, joints[3]->rA.x);
-    V128 rAy = v128_make_f32(joints[0]->rA.y, joints[1]->rA.y, joints[2]->rA.y, joints[3]->rA.y);
-    V128 rBx = v128_make_f32(joints[0]->rB.x, joints[1]->rB.x, joints[2]->rB.x, joints[3]->rB.x);
-    V128 rBy = v128_make_f32(joints[0]->rB.y, joints[1]->rB.y, joints[2]->rB.y, joints[3]->rB.y);
+    const V128 normalX = coefficients.normalX;
+    const V128 normalY = coefficients.normalY;
+    const V128 rAx = coefficients.rAx;
+    const V128 rAy = coefficients.rAy;
+    const V128 rBx = coefficients.rBx;
+    const V128 rBy = coefficients.rBy;
 
     SolverData* sA[4];
     SolverData* sB[4];
@@ -386,13 +454,19 @@ void SpringJoint::solveFastSIMD(SpringJoint** joints) {
         sB[i] = static_cast<SolverData*>(joints[i]->context.b);
     }
 
-    // Load velocities and mass properties
-    V128 vAx = v128_make_f32(sA[0]->v.x, sA[1]->v.x, sA[2]->v.x, sA[3]->v.x);
-    V128 vAy = v128_make_f32(sA[0]->v.y, sA[1]->v.y, sA[2]->v.y, sA[3]->v.y);
-    V128 wA  = v128_make_f32(sA[0]->w,   sA[1]->w,   sA[2]->w,   sA[3]->w);
-    V128 vBx = v128_make_f32(sB[0]->v.x, sB[1]->v.x, sB[2]->v.x, sB[3]->v.x);
-    V128 vBy = v128_make_f32(sB[0]->v.y, sB[1]->v.y, sB[2]->v.y, sB[3]->v.y);
-    V128 wB  = v128_make_f32(sB[0]->w,   sB[1]->w,   sB[2]->w,   sB[3]->w);
+    // Body velocities occupy adjacent x/y words. Transfer them as four pairs
+    // and transpose once instead of issuing eight independent scalar gathers.
+    static_assert(sizeof(Vec2) == 2 * sizeof(float) && std::is_trivially_copyable_v<Vec2>);
+    auto loadLinear = [](SolverData* const* bodies, V128& x, V128& y) {
+        alignas(16) float pairs[8];
+        for (int i = 0; i < 4; ++i) std::memcpy(pairs + 2 * i, &bodies[i]->v, sizeof(Vec2));
+        hn::LoadInterleaved2(DF(), pairs, x, y);
+    };
+    V128 vAx, vAy, vBx, vBy;
+    loadLinear(sA, vAx, vAy);
+    loadLinear(sB, vBx, vBy);
+    V128 wA = v128_make_f32(sA[0]->w, sA[1]->w, sA[2]->w, sA[3]->w);
+    V128 wB = v128_make_f32(sB[0]->w, sB[1]->w, sB[2]->w, sB[3]->w);
 
     V128 imA = v128_make_f32(sA[0]->im, sA[1]->im, sA[2]->im, sA[3]->im);
     V128 iIA = v128_make_f32(sA[0]->iI, sA[1]->iI, sA[2]->iI, sA[3]->iI);
@@ -403,14 +477,20 @@ void SpringJoint::solveFastSIMD(SpringJoint** joints) {
         joints[0]->frequencyHz, joints[1]->frequencyHz,
         joints[2]->frequencyHz, joints[3]->frequencyHz);
 
-    // Relative velocity at anchors
-    V128 vrAx = v128_mul_f32(v128_splat_f32(-1.0f), v128_mul_f32(wA, rAy));
-    V128 vrAy = v128_mul_f32(wA, rAx);
-    V128 vrBx = v128_mul_f32(v128_splat_f32(-1.0f), v128_mul_f32(wB, rBy));
-    V128 vrBy = v128_mul_f32(wB, rBx);
+    V128 relVx, relVy;
+    if constexpr (Centered) {
+        relVx = v128_sub_f32(vBx, vAx);
+        relVy = v128_sub_f32(vBy, vAy);
+    } else {
+        // Relative velocity at anchors
+        V128 vrAx = v128_mul_f32(v128_splat_f32(-1.0f), v128_mul_f32(wA, rAy));
+        V128 vrAy = v128_mul_f32(wA, rAx);
+        V128 vrBx = v128_mul_f32(v128_splat_f32(-1.0f), v128_mul_f32(wB, rBy));
+        V128 vrBy = v128_mul_f32(wB, rBx);
 
-    V128 relVx = v128_sub_f32(v128_add_f32(vBx, vrBx), v128_add_f32(vAx, vrAx));
-    V128 relVy = v128_sub_f32(v128_add_f32(vBy, vrBy), v128_add_f32(vAy, vrAy));
+        relVx = v128_sub_f32(v128_add_f32(vBx, vrBx), v128_add_f32(vAx, vrAx));
+        relVy = v128_sub_f32(v128_add_f32(vBy, vrBy), v128_add_f32(vAy, vrAy));
+    }
 
     // Cdot = relV.dot(normal)
     V128 Cdot = v128_dot_f32(relVx, relVy, normalX, normalY);
@@ -419,10 +499,13 @@ void SpringJoint::solveFastSIMD(SpringJoint** joints) {
     V128 raw = v128_mul_f32(
         v128_splat_f32(-1.0f),
         v128_mul_f32(mass, v128_add_f32(v128_add_f32(Cdot, bias), v128_mul_f32(gamma, impulse))));
-    V128 slipScale = v128_div_f32(
-        v128_splat_f32(1.0f),
-        v128_add_f32(v128_splat_f32(1.0f), v128_mul_f32(v128_abs_f32(Cdot), dt_v)));
-    V128 lambda = v128_select(isSpring, raw, v128_mul_f32(raw, slipScale));
+    V128 lambda = raw;
+    if (!v128_all_true(isSpring)) {
+        V128 slipScale = v128_div_f32(
+            v128_splat_f32(1.0f),
+            v128_add_f32(v128_splat_f32(1.0f), v128_mul_f32(v128_abs_f32(Cdot), dt_v)));
+        lambda = v128_select(isSpring, raw, v128_mul_f32(raw, slipScale));
+    }
 
     // Apply impulse
     V128 px = v128_mul_f32(normalX, lambda);
@@ -441,27 +524,116 @@ void SpringJoint::solveFastSIMD(SpringJoint** joints) {
     wB = v128_add_f32(wB, v128_mul_f32(v128_cross_f32(rBx, rBy, px, py), iIB));
 
     // Store back results
-    alignas(16) float resVAx[4], resVAy[4], resWA[4], resVBx[4], resVBy[4], resWB[4], resLambda[4];
-    v128_store_f32(resVAx, vAx);
-    v128_store_f32(resVAy, vAy);
+    alignas(16) float linearA[8], linearB[8], resWA[4], resWB[4], resLambda[4];
+    hn::StoreInterleaved2(vAx, vAy, DF(), linearA);
+    hn::StoreInterleaved2(vBx, vBy, DF(), linearB);
     v128_store_f32(resWA, wA);
-    v128_store_f32(resVBx, vBx);
-    v128_store_f32(resVBy, vBy);
     v128_store_f32(resWB, wB);
     v128_store_f32(resLambda, lambda);
 
     for (int i = 0; i < 4; ++i) {
-        sA[i]->v.x = resVAx[i];
-        sA[i]->v.y = resVAy[i];
-        sA[i]->w = resWA[i];
-        sB[i]->v.x = resVBx[i];
-        sB[i]->v.y = resVBy[i];
-        sB[i]->w = resWB[i];
+        std::memcpy(&sA[i]->v, linearA + 2 * i, sizeof(Vec2));
+        if constexpr (!Centered) sA[i]->w = resWA[i];
+        std::memcpy(&sB[i]->v, linearB + 2 * i, sizeof(Vec2));
+        if constexpr (!Centered) sB[i]->w = resWB[i];
         joints[i]->impulse += resLambda[i];
     }
-#else
-    for (int i = 0; i < 4; ++i) joints[i]->solveFast();
-#endif
+}
+
+// Two alternating matchings can share their intermediate velocities directly:
+// in the second color each right endpoint feeds the next left endpoint.
+// Check the actual color order, endpoints and equations before using that layout.
+bool SpringJoint::trySolveAlternatingColors(const std::vector<std::vector<Joint*>>& colors, int iterations) {
+    // Bound worker stack scratch to 4.5 KiB regardless of island size.
+    constexpr size_t capacity = 64;
+    if (colors.size() != 2) return false;
+    const size_t count = colors[0].size();
+    if (count < 4 || count > capacity || colors[1].size() + 1 != count) return false;
+    for (size_t i = 0; i + 1 < count; ++i) {
+        if (colors[1][i]->bodyA != colors[0][i]->bodyB ||
+            colors[1][i]->bodyB != colors[0][i + 1]->bodyA) return false;
+    }
+    struct VelocityBank {
+        float x[capacity], y[capacity], im[capacity];
+    };
+    struct RowData {
+        float nx[capacity], ny[capacity], mass[capacity], bias[capacity], gamma[capacity], impulse[capacity];
+    };
+    alignas(16) VelocityBank even, odd;
+    alignas(16) RowData rows[2];
+    for (size_t c = 0; c < 2; ++c) {
+        for (size_t i = 0; i < colors[c].size(); ++i) {
+            auto* j = static_cast<SpringJoint*>(colors[c][i]);
+            if (!(j->frequencyHz > 0) || j->rA.x != 0 || j->rA.y != 0 || j->rB.x != 0 || j->rB.y != 0 ||
+                j->bodyA->sleptOnSupport || j->bodyB->sleptOnSupport) return false;
+            if (c == 0) {
+                auto* a = static_cast<SolverData*>(j->context.a);
+                auto* b = static_cast<SolverData*>(j->context.b);
+                if (!(a->im > 0 && b->im > 0)) return false;
+                even.x[i] = a->v.x;
+                even.y[i] = a->v.y;
+                even.im[i] = a->im;
+                odd.x[i] = b->v.x;
+                odd.y[i] = b->v.y;
+                odd.im[i] = b->im;
+            }
+            rows[c].nx[i] = j->normal.x;
+            rows[c].ny[i] = j->normal.y;
+            rows[c].mass[i] = j->mass;
+            rows[c].bias[i] = j->bias;
+            rows[c].gamma[i] = j->gamma;
+            rows[c].impulse[i] = j->impulse;
+        }
+    }
+    auto project = [](auto& ax, auto& ay, auto& bx, auto& by, auto imA, auto imB,
+                      auto nx, auto ny, auto mass, auto bias, auto gamma, auto& impulse) {
+        auto cdot = (bx - ax) * nx + (by - ay) * ny;
+        const auto negativeMass = [](auto value) {
+            if constexpr (std::is_same_v<decltype(value), float>) return -value;
+            else return hn::Neg(value);
+        };
+        auto delta = negativeMass(mass) * ((cdot + bias) + gamma * impulse);
+        impulse = impulse + delta;
+        auto px = nx * delta, py = ny * delta;
+        ax = ax - px * imA;
+        ay = ay - py * imA;
+        bx = bx + px * imB;
+        by = by + py * imB;
+    };
+    auto sweep = [&](VelocityBank& a, VelocityBank& b, size_t shift, RowData& r, size_t n) {
+        size_t i = 0;
+        for (; i + 3 < n; i += 4) {
+            auto ax = v128_load_f32(a.x + i), ay = v128_load_f32(a.y + i);
+            auto bx = v128_load_f32(b.x + i + shift), by = v128_load_f32(b.y + i + shift);
+            auto impulse = v128_load_f32(r.impulse + i);
+            project(ax, ay, bx, by, v128_load_f32(a.im + i), v128_load_f32(b.im + i + shift),
+                    v128_load_f32(r.nx + i), v128_load_f32(r.ny + i), v128_load_f32(r.mass + i),
+                    v128_load_f32(r.bias + i), v128_load_f32(r.gamma + i), impulse);
+            v128_store_f32(a.x + i, ax);
+            v128_store_f32(a.y + i, ay);
+            v128_store_f32(b.x + i + shift, bx);
+            v128_store_f32(b.y + i + shift, by);
+            v128_store_f32(r.impulse + i, impulse);
+        }
+        for (; i < n; ++i) {
+            project(a.x[i], a.y[i], b.x[i + shift], b.y[i + shift], a.im[i], b.im[i + shift],
+                    r.nx[i], r.ny[i], r.mass[i], r.bias[i], r.gamma[i], r.impulse[i]);
+        }
+    };
+    for (int iteration = 0; iteration < iterations; ++iteration) {
+        for (int pass = 0; pass < 3; ++pass) {
+            sweep(even, odd, 0, rows[0], count);
+            sweep(odd, even, 1, rows[1], count - 1);
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        auto* j = static_cast<SpringJoint*>(colors[0][i]);
+        static_cast<SolverData*>(j->context.a)->v = Vec2(even.x[i], even.y[i]);
+        static_cast<SolverData*>(j->context.b)->v = Vec2(odd.x[i], odd.y[i]);
+        j->impulse = rows[0].impulse[i];
+        if (i + 1 < count) static_cast<SpringJoint*>(colors[1][i])->impulse = rows[1].impulse[i];
+    }
+    return true;
 }
 
 Vec2 SpringJoint::getReactionForce(float inv_dt) const { return normal * (impulse * inv_dt); }

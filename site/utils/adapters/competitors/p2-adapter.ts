@@ -1,4 +1,5 @@
-import { PhysicsEngineAdapter, DebugFrame, ShapeType, JointType } from "../../physics-protocol";
+import { springCoefficients } from "./spring-coefficients";
+import { PhysicsEngineAdapter, DebugFrame, ShapeType, JointType, SpringOptions } from "../../physics-protocol";
 
 // --- P2.js Adapter ---
 export class P2Adapter implements PhysicsEngineAdapter {
@@ -123,6 +124,17 @@ export class P2Adapter implements PhysicsEngineAdapter {
 		}
 	}
 
+	createSpringJoint(_id: number, a: number, b: number, options: SpringOptions): void {
+		const bodyA = this.bodies.get(a);
+		const bodyB = this.bodies.get(b);
+		this.world.addSpring(
+			new this.p2.LinearSpring(bodyA, bodyB, {
+				restLength: options.length,
+				...springCoefficients(bodyA.invMass, bodyB.invMass, options),
+			}),
+		);
+	}
+
 	createDistanceJoint(
 		id: number | string,
 		bodyAId: number | string,
@@ -162,6 +174,14 @@ export class P2Adapter implements PhysicsEngineAdapter {
 
 	getBodyCount(): number {
 		return this.world.bodies.length;
+	}
+
+	enableSleeping(): void {
+		this.world.sleepMode = this.p2.World.ISLAND_SLEEPING;
+	}
+
+	isBodySleeping(id: number | string): boolean {
+		return this.bodies.get(id).sleepState === this.p2.Body.SLEEPING;
 	}
 
 	getVelocity(id: number | string): { x: number; y: number } {

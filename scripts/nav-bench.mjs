@@ -134,3 +134,91 @@ section("hpa-corridor-walls+rocks", NAV_MODE.HPA_CORRIDOR, true);
 	const batch150 = (now() - t) / M;
 	emit({ section: "crossing", us: { emptyFindPaths: +(empty * 1e3).toFixed(3), oneTrivialRequestBatched: +(trivialBatch * 1e3).toFixed(3), oneTrivialFindPath: +(trivialOne * 1e3).toFixed(3), jsTrivialFindPath: +(trivialJs * 1e3).toFixed(3), batchOf150TrivialWithResults: +(batch150 * 1e3).toFixed(3), perRequestIn150Batch: +(batch150 * 1e3 / 150).toFixed(3) } });
 }
+
+// Integrate the returned polyline in cell units, including its first leg. Split
+// at every grid line so a short excursion through rough terrain counts in full.
+function routeCost(from, points, weights) {
+	let cost = 0;
+	for (const to of points) {
+		const x = (from.x - bounds.minX) / nav.cell, y = (from.y - bounds.minY) / nav.cell;
+		const dx = (to.x - from.x) / nav.cell, dy = (to.y - from.y) / nav.cell;
+		const cuts = [0, 1];
+		for (const [a, delta] of [[x, dx], [y, dy]]) {
+			const lo = Math.min(a, a + delta), hi = Math.max(a, a + delta);
+			for (let line = Math.floor(lo) + 1; line < hi; ++line) cuts.push((line - a) / delta);
+		}
+		cuts.sort((a, b) => a - b);
+		const length = Math.hypot(dx, dy);
+		for (let i = 1; i < cuts.length; ++i) {
+			const t = (cuts[i] + cuts[i - 1]) / 2;
+			const idx = Math.floor(y + t * dy) * nav.cols + Math.floor(x + t * dx);
+			cost += length * (cuts[i] - cuts[i - 1]) * weights[idx];
+		}
+		from = to;
+	}
+	return cost;
+}
+
+{
+	const weights = new Float64Array(nav.cols * nav.rows);
+	for (let r = 0; r < nav.rows; ++r) {
+		for (let c = 0; c < nav.cols; ++c) {
+			const onRoad = c % 32 === 8 || (r + Math.round(6 * Math.sin(c / 16))) % 32 === 8;
+			weights[r * nav.cols + c] = onRoad ? 1 : 8;
+		}
+	}
+	nav.setTerrainWeights(weights);
+	const build = [];
+	for (let rep = 0; rep < REPS; ++rep) {
+		const t = now();
+		nav.buildHierarchy({ cluster: 16 });
+		build.push(now() - t);
+	}
+	emit({ section: "weighted-build", ms: summarize(build), ...nav.hierarchyStats });
+
+	const reference = [];
+	for (const [name, mode] of Object.entries(NAV_MODE)) {
+		const times = [], ratios = [];
+		let failedRoutes = 0;
+		for (let rep = 0; rep < REPS; ++rep) {
+			routes.forEach(([from, to], i) => {
+				const t = now();
+				const path = nav.findPath(from, to, { mode });
+				times.push(now() - t);
+				if (rep !== 0) return;
+				if (path.status !== 1) { ++failedRoutes; return; }
+				const cost = routeCost(from, path.points, weights);
+				if (!Number.isFinite(cost)) throw new Error("Invalid terrain integral");
+				if (mode === NAV_MODE.GRID) reference[i] = cost;
+				if (reference[i] > 0) ratios.push(cost / reference[i]);
+			});
+		}
+		emit({ section: "weighted-" + name, failedRoutes, compared: ratios.length,
+			queryMs: summarize(times), costOverGrid: ratios.length ? summarize(ratios) : null });
+	}
+
+	// Use a traversable cell of each kind. Sync explicitly, outside any query.
+	const blocked = nav.blocked.slice();
+	for (const kind of ["interior", "boundary", "full-to-uniform", "full-to-weighted"]) {
+		const index = blocked.findIndex((v, i) => {
+			const c = i % nav.cols, r = Math.floor(i / nav.cols);
+			return !v && c > 0 && c < nav.cols - 1 && r % 16 === 8 && c % 16 === (kind === "boundary" ? 0 : 8);
+		});
+		if (index < 0) throw new Error("Missing repaint cell");
+		const original = weights[index], setters = [], syncs = [];
+		for (let rep = 0; rep < REPS; ++rep) {
+			nav.setTerrainWeights(kind === "full-to-weighted" ? null : weights);
+			nav.syncStatic();
+			if (kind === "interior" || kind === "boundary") weights[index] = original + 1;
+			let t = now();
+			nav.setTerrainWeights(kind === "full-to-uniform" ? null : weights);
+			setters.push(now() - t);
+			t = now();
+			nav.syncStatic();
+			syncs.push(now() - t);
+			weights[index] = original;
+		}
+		emit({ section: "weighted-repaint-" + kind, setterMs: summarize(setters), rebuildSyncMs: summarize(syncs) });
+	}
+}
+world.destroy();

@@ -519,12 +519,13 @@ bool extendPendulumPack(
     return true;
 }
 
-bool applyEnergyBoundedIncomingPair(
+bool applyCentralPairImpact(
     std::vector<SolverData>& solverBodies,
     const std::vector<Vec2>& prePgsV,
-    Body* incoming,
-    Body* outgoing,
-    Vec2 n_chain) {
+    const ContactConstraint& contact) {
+    Body* incoming = contact.a;
+    Body* outgoing = contact.b;
+    const Vec2 n_chain = contact.normal;
     SolverData& s0 = solverBodies[incoming->worldIndex];
     SolverData& s1 = solverBodies[outgoing->worldIndex];
     if (s0.im <= 0.0f || s1.im <= 0.0f) {
@@ -540,18 +541,11 @@ bool applyEnergyBoundedIncomingPair(
         return false;
     }
 
-    float m0 = 1.0f / s0.im;
-    float m1 = 1.0f / s1.im;
-    float keBefore = 0.5f * (m0 * u0 * u0 + m1 * u1 * u1);
-    float u0n = 0.0f;
-    float u1n = u0 + u1;
-    float keAfter = 0.5f * (m0 * u0n * u0n + m1 * u1n * u1n);
-
-    if (keAfter > keBefore * (1.0f + 1e-8f) && keAfter > keBefore) {
-        float mag = std::sqrt(u0 * u0 + u1 * u1);
-        u1n = std::copysign(mag, u0 + u1);
-        u0n = 0.0f;
-    }
+    if (contact.bias >= 0.f || u0 <= u1) return false;
+    // Match the separation speed prepared by the contact row, including KRB's force and work terms.
+    const float impulse = (u0 - u1 - contact.bias) / (s0.im + s1.im);
+    const float u0n = u0 - s0.im * impulse;
+    const float u1n = u1 + s1.im * impulse;
 
     if (!std::isfinite(u0n) || !std::isfinite(u1n)) {
         return false;
@@ -813,18 +807,12 @@ void applyElasticMapToPathComponents(
             if (allDJ) {
                 continue;
             }
-            if (ordered.size() == 2) {
-                applied = applyEnergyBoundedIncomingPair(solverBodies, prePgsV, incoming, neighbor, n_chain);
-            } else {
-                ContactConstraint* farEdge = findEligibleContact(island, ordered[ordered.size() - 2], far);
-                if (!farEdge || farEdge->depth < 0.0f) {
-                    continue;
-                }
-                if (farAlreadyCarries(ordered)) {
-                    continue;
-                }
-                applied = applyEnergyBoundedFarEndPath(solverBodies, prePgsV, ordered, n_chain);
+            if (ordered.size() == 2) continue;
+            ContactConstraint* farEdge = findEligibleContact(island, ordered[ordered.size() - 2], far);
+            if (!farEdge || farEdge->depth < 0.0f || farAlreadyCarries(ordered)) {
+                continue;
             }
+            applied = applyEnergyBoundedFarEndPath(solverBodies, prePgsV, ordered, n_chain);
         }
         if (applied) {
             appliedPathCount++;
@@ -966,7 +954,6 @@ void snapPendulumVelocityToTangent(Body* body, SolverData& s) {
     }
     s.v.x = t.x * u;
     s.v.y = t.y * u;
-    s.w = 0.0f;
 }
 void World::_characterizeIslandChainResidual(Island& island) {
     island.chainPathCount = 0;
@@ -993,6 +980,7 @@ void World::_characterizeIslandChainResidual(Island& island) {
             }
         }
 
+        if (island.contacts.size() == 1) return; // One edge cannot form a chain.
         adj[c->a].push_back(c->b);
         adj[c->b].push_back(c->a);
     }
@@ -1054,7 +1042,24 @@ void World::_applyIslandChainRestitution(Island& island, const std::vector<Vec2>
     island.chainPassAppliedPathCount = 0;
     island.chainPassReprojectedJointCount = 0;
 
-    if (island.contacts.empty() || island.chainEligibleContactCount < 1) {
+    if (!hasRestitution || island.contacts.empty() || island.chainEligibleContactCount < 1) {
+        return;
+    }
+
+    if (island.contacts.size() == 1) {
+        // The component and its endpoints are already known. Avoid building a path graph.
+        ContactConstraint* c = island.contacts.front();
+        island.chainPassVisitedPathCount = 1;
+        const float massRatio = solverBodies[c->a->worldIndex].im / solverBodies[c->b->worldIndex].im;
+        if (c->depth < 0.f || isFrictionDominatedEdge(c) ||
+            massRatio < 0.999999f || massRatio > 1.000001f ||
+            std::abs(c->rA.cross(c->normal)) > kChainResidualEps ||
+            std::abs(c->rB.cross(c->normal)) > kChainResidualEps ||
+            (bodyHasPendulumRod(c->a) && bodyHasPendulumRod(c->b))) {
+            return;
+        }
+        island.chainPassAppliedPathCount =
+            applyCentralPairImpact(solverBodies, prePgsV, *c);
         return;
     }
 
@@ -1070,7 +1075,7 @@ void World::_applyIslandChainRestitution(Island& island, const std::vector<Vec2>
 }
 
 void World::_applyWorldPendulumPackChainMap(const std::vector<Vec2>& prePgsV) {
-    if (contactConstraints.empty()) {
+    if (!hasRestitution || contactConstraints.empty()) {
         return;
     }
 

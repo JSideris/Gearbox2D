@@ -8,9 +8,7 @@ public:
     Vec2 localAnchorA;
     Vec2 localAnchorB;
 
-    enum class Stabilization { VelocityAndPosition, PositionOnly };
-    HingeJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchorB,
-               Stabilization stabilization = Stabilization::VelocityAndPosition);
+    HingeJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchorB);
 
     JointType getType() const override { return JointType::HINGE; }
     void preSolve(float dt) override;
@@ -31,12 +29,10 @@ public:
     void clearAccumulatedImpulse() override { impulse = Vec2(0.0f, 0.0f); }
 
 private:
-    const Stabilization stabilization;
+    Vec2 independentAxis(float rotA, float rotB, float shareA) const;
     Vec2 impulse;
     Vec2 rA, rB;
     float massMatrix[2][2];
-    Vec2 bias;
-    float _dt;
 };
 
 #endif

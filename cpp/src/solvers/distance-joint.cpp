@@ -22,8 +22,7 @@ DistanceJoint::DistanceJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchor
 
 void DistanceJoint::updateConstraintType() {
     if (length == 0.0f && !pointConstraint) {
-        pointConstraint = std::make_unique<HingeJoint>(id, bodyA, bodyB, localAnchorA, localAnchorB,
-                                                       HingeJoint::Stabilization::PositionOnly);
+        pointConstraint = std::make_unique<HingeJoint>(id, bodyA, bodyB, localAnchorA, localAnchorB);
     } else if (length != 0.0f && pointConstraint) {
         pointConstraint.reset();
         impulse = 0.0f;

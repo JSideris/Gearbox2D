@@ -21,6 +21,7 @@
 
 ## Shapes & Geometry
 - `shapes.md`: Supported Shapes
+- `editable-terrain.md`: Editable Terrain
 
 ## Constraints & Joints
 - `joints-overview.md`: Joints Overview
@@ -49,6 +50,6 @@
 - `performance-optimizations.md`: Optimizations
 
 ## Advanced & Planned Features
-- `planned-fluid-dynamics.md`: Fluid Dynamics (Planned)
+- `planned-fluid-dynamics.md`: Aerodynamics and Buoyancy
 - `planned-ccd.md`: Continuous Collision Detection (Planned)
 

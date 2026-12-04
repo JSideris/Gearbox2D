@@ -2,7 +2,7 @@
 
 Gearbox2D can plan paths for many agents natively. Each world has one nav grid of cells, each blocked or free. Path requests queue up during the tick, and `world.findPaths(budget)` runs all of them in **one** WASM call. Results come back through a shared `Float64Array`.
 
-The planner is a C++ port of gear3engine's g3e-ai `NavGrid` (typed-array A*) and `NavHierarchy` (HPA*). It uses the same rasterisation, neighbour order, tie-breaking, smoothing and options, so it returns the same paths as the JS version, point for point. `scripts/nav-parity-test.mjs` checks this on 30 seeded worlds.
+The planner is a C++ port of gear3engine's g3e-ai `NavGrid` (typed-array A*) and `NavHierarchy` (HPA*). On unweighted grids, it uses the same rasterisation, neighbour order, tie-breaking and smoothing as the JS version. `scripts/nav-parity-test.mjs` checks this on 30 seeded worlds.
 
 To see it running, open the **Nav Arena** showcase (`showcase.html#nav-arena`). Twelve bots cross a maze, sliding gates and drifting crates, with one batched `findPaths` call per tick. Its source is `site/examples/showcase/nav-arena.ts`.
 
@@ -63,6 +63,24 @@ nav.commitBase();                   // applied at the next sync
 
 `nav.blocked` is what A* treats as static (base layer plus tracked fixtures), as of the last sync. Call `nav.syncStatic()` first if you need it up to date right after creating bodies, for example to flood-fill the reachable area before picking spawn points.
 
+## Terrain weights
+
+Use `nav.setTerrainWeights(weights)` to give each cell a traversal multiplier for `GRID`, `HPA`, and `HPA_CORRIDOR`. Pass a row-major array of exactly `nav.cols * nav.rows` finite numbers of at least `1`. The setter copies the array. For example, assign grass a weight of `2` and road cells a weight of `1`:
+
+```js
+const weights = new Float64Array(nav.cols * nav.rows).fill(2);
+for (const index of roadCellIndices) weights[index] = 1;
+nav.setTerrainWeights(weights);
+```
+
+A grid step costs its distance times the average of the two cell weights. Smoothing checks the terrain crossed by each shortcut and keeps the detour when the shortcut would cost more. The result's `length` still reports geometric distance. Blocked cells remain impassable at every weight.
+
+Hierarchical routing uses the same costs inside clusters and across their boundaries. Each opening can gain up to two entrances at cheap crossings. The route is approximate. Use weighted `GRID` as the quality reference. Plain `HPA` checks static obstacles. Corridor refinement and smoothing also check moving and request-local obstacles.
+
+Terrain edits take effect at the next search or explicit `nav.syncStatic()`. That sync rebuilds affected cluster routes, including the other side of an edited boundary, before the request expansion budget starts. Batch repaints before syncing. A changed map restarts unfinished searches on their next slice. Invalid input preserves the current map. A uniform map or `null` restores ordinary distance routing. Switching between uniform and weighted costs, or changing the global normalization for extreme weights, rebuilds the whole hierarchy.
+
+Try **Preferred Roads** in **Agents & Navigation** (`showcase.html#preferred-roads`). Adjust the north road, south road, and off-road weights to reroute the couriers in transit. Drag the roadblock to compare HPA with corridor refinement.
+
 ## Moving obstacles
 
 Moving obstacles are discs, inflated by the clearance, with the same semantics as `NavGrid.setDynamicObstacles` / `pushDynamicObstacles` / `popDynamicObstacles`. Use them for things that move every tick, such as crates, other units or a fire zone. They cost nothing until a search reads them, and they never touch the hierarchy.
@@ -114,18 +132,18 @@ for (const r of world.findPaths(6000, 150)) {
 
 | Mode | Same as | Sees | Use for |
 |---|---|---|---|
-| `NAV_MODE.GRID` | `NavGrid.findPath` | walls, moving obstacles and the request's `discs` | short hops, or small grids |
-| `NAV_MODE.HPA` | `NavHierarchy.findPath` | walls only | long routes where moving things don't matter (strategic planning) |
-| `NAV_MODE.HPA_CORRIDOR` | `NavHierarchy.findPath(.., { dynamic: "corridor" })` | walls first, then moving obstacles inside the route's clusters | long routes that must dodge moving things |
+| `NAV_MODE.GRID` | `NavGrid.findPath` | walls, moving obstacles, the request's `discs` and optional terrain weights | short hops, small grids, or a full-grid quality reference |
+| `NAV_MODE.HPA` | `NavHierarchy.findPath` | walls and optional terrain weights | long routes where moving things don't matter (strategic planning) |
+| `NAV_MODE.HPA_CORRIDOR` | `NavHierarchy.findPath(.., { dynamic: "corridor" })` | terrain weights and walls, then moving and request-local obstacles in the corridor | long routes that must dodge moving things |
 
-An HPA or corridor request made before `buildHierarchy` finishes with `NO_HIERARCHY`.
+An HPA or corridor request made before `buildHierarchy` returns `NO_HIERARCHY`.
 
 **Budget.** `world.findPaths(budget, minSlice = 0)` (or `nav.findPaths`) runs queued requests oldest first, until `budget` A* node expansions have been spent across the whole call. A request that runs out of budget keeps its search state and **continues next tick**, so a long route spreads over several ticks instead of causing a spike. `minSlice` gives every queued request at least that many expansions even after the budget is spent, so new requests are never starved by one huge search. Pass `Infinity` to finish everything now. `maxExpanded` (default 200 000) gives up on a single search, like the JS planner, and the request finishes with `NO_PATH`.
 
 **Results.** Each result is `{ id, status, expanded, length, points }`:
 
 - `id` is the number you passed to `request`. Ids are yours, so a sequence number per request makes it easy to drop a stale answer.
-- `status` is `NAV_STATUS.PATH`, `NO_PATH`, `NO_HIERARCHY` or `BAD_REQUEST` (unknown mode).
+- `status` is `NAV_STATUS.PATH`, `NO_PATH`, `NO_HIERARCHY`, or `BAD_REQUEST` (unknown mode). The exported `TERRAIN_UNSUPPORTED` value is retained for compatibility.
 - `points` are the waypoints after the start, ending at the goal, or at the free spot nearest to it when the goal is blocked. A blocked start is moved to the nearest free cell the same way.
 - `length` is the polyline length from the start through every point.
 - `expanded` counts the nodes this request expanded, over every slice and restart.
@@ -176,3 +194,13 @@ for (let k = 0, at = 1; k < n; k++) {
 ## Performance
 
 On the Saucers ctf map (400 × 400 cells, 150 routes over 150 m), native plain A* runs about 1.1–1.15× faster than the JS typed-array A* in V8. HPA and the HPA corridor run about 1.3× faster, and building the hierarchy is about 3× faster (about 11 ms vs 35 ms). The search is limited by heap and memory traffic, which V8 already handles well. The bigger gains come from batching: one crossing per tick (about 0.1 µs for an empty call), and time-sliced requests that spread the work across ticks. `scripts/nav-bench.mjs` reproduces these numbers.
+
+## Door Trials
+
+In [Door Trials](showcase.html#door-trials), three agents approach from each side of a 1.10-unit opening. Each agent is 0.60 units wide and keeps its assigned destination. **Yield on** gives the first arrival the doorway until its body clears the exit. Waiting agents move aside to leave room for outgoing traffic.
+
+Choose **Yield off** to run the same queues with closest-approach steering alone. Amber rings mark agents touching near the doorway. **Reset trial** restarts the current setting. Run `node scripts/nav-arena-smoke.mjs` to compare arrivals, stalls, and direction reversals.
+
+## Grid Clearance
+
+In [Grid Clearance](showcase.html#grid-clearance), the agent radius sets `clearance` on a fixed-resolution grid. Amber cells show where the planner rules out placing the agent's center. Increase the radius to close the shortcut, send the route through the wider gap, then close that gap too. The exact cutoff depends on the gap, the cell size, and the rasterization mode.

@@ -242,6 +242,10 @@ export class Box2DAdapter implements PhysicsEngineAdapter {
 		return this.world.GetBodyCount();
 	}
 
+	isBodySleeping(id: number | string): boolean {
+		return !this.bodies.get(id).IsAwake();
+	}
+
 	getVelocity(id: number | string): { x: number; y: number } {
 		const body = this.bodies.get(id);
 		if (!body) return { x: 0, y: 0 };

@@ -16,7 +16,7 @@ float clampGearLambda(float lambda, float ratio, float iIB, float iID, float dt)
 		lambda = std::max(-maxFromWheel, std::min(maxFromWheel, lambda));
 	}
 	if (iIB > 0.0f && ratio != 0.0f) {
-		const float maxFromEngine = maxOmegaStep / (ratio * iIB);
+		const float maxFromEngine = maxOmegaStep / (std::abs(ratio) * iIB);
 		lambda = std::max(-maxFromEngine, std::min(maxFromEngine, lambda));
 	}
 	return lambda;
@@ -140,7 +140,7 @@ void GearJoint::solveFastSIMD(GearJoint** joints) {
     V128 maxOmegaStep = v128_splat_f32(0.5f * MAX_POSITION_CORRECTION / std::max(joints[0]->_dt, 1e-6f));
     V128 zero_v = v128_splat_f32(0.0f);
     V128 maxFromWheel = v128_div_f32(maxOmegaStep, iID);
-    V128 maxFromEngine = v128_div_f32(maxOmegaStep, v128_mul_f32(ratio, iIB));
+    V128 maxFromEngine = v128_div_f32(maxOmegaStep, v128_mul_f32(v128_abs_f32(ratio), iIB));
     V128 wheelValid = v128_gt_f32(iID, zero_v);
     V128 engineValid = v128_and(v128_gt_f32(iIB, zero_v), v128_ne_f32(ratio, zero_v));
     V128 negMaxFromWheel = v128_neg_f32(maxFromWheel);

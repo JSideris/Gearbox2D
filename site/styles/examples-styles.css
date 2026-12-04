@@ -299,6 +299,17 @@ body {
 	flex-shrink: 0;
 }
 
+@media (min-width: 901px) {
+	#canvas-container.fruit-stage {
+		max-height: calc(100dvh - 130px);
+	}
+
+	#canvas-container.motorcycle-stage {
+		aspect-ratio: 16 / 9;
+		max-height: calc(100dvh - 130px);
+	}
+}
+
 /* High-tech grid background for canvas */
 #canvas-container::before {
 	content: "";

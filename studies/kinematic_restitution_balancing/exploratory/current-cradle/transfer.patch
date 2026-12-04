@@ -1,0 +1,235 @@
+diff --git a/cpp/src/world/island/build.cpp b/cpp/src/world/island/build.cpp
+index 2123e74..9a0e95e 100644
+--- a/cpp/src/world/island/build.cpp
++++ b/cpp/src/world/island/build.cpp
+@@ -672,24 +672,6 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+             solverBodies[i] = bodiesList[i]->getSolverData();
+         }
+     }
+-    if (!distanceJoints.empty()) {
+-        for (int i = 0; i < bodyCount; ++i) {
+-            Body* b = bodiesList[i];
+-            if (!b || b->type == ObjectType::FIXED_OBJECT || !bodyHasPendulumRod(b)) {
+-                continue;
+-            }
+-            SolverData& s = solverBodies[i];
+-            if (s.im <= 0.0f) {
+-                continue;
+-            }
+-            float m = 1.0f / s.im;
+-            float ke = 0.5f * m * (s.v.x * s.v.x + s.v.y * s.v.y);
+-            float pe = m * b->world.getGravity().magnitude() * pendulumHeightAboveRest(b);
+-            float e = ke + pe;
+-            pendulumPeakMechE[i] = std::max(pendulumPeakMechE[i], e);
+-        }
+-    }
+-
+     // Only contact-chain maps consume pre-PGS velocities. Indices are dense
+     // over live bodies, including shared static endpoints.
+     std::vector<Vec2> prePgsAll(contactConstraints.empty() ? 0 : bodyCount);
+diff --git a/cpp/src/world/island/chain-map.cpp b/cpp/src/world/island/chain-map.cpp
+index 4c11d43..78c9977 100644
+--- a/cpp/src/world/island/chain-map.cpp
++++ b/cpp/src/world/island/chain-map.cpp
+@@ -560,111 +560,74 @@ bool applyCentralPairImpact(
+     return true;
+ }
+ 
++// For a centered rod on a fixed pivot, the endpoint is on a circle.
++// A conservative kick-drift exchange fixes the magnitude of v - forceKick/2.
++// Intersect the two circles in velocity space. The nearer permissible radius
++// handles an initially inconsistent length without manufacturing extra speed.
++bool mappedRodVelocity(Body* body, Vec2 halfKick, float speedSquared, float direction,
++                       Vec2 pathAxis, float dt, Vec2& result) {
++    if (body->joints.size() != 1) return false;
++    Joint* rod = body->joints.front();
++    const bool atA = rod->bodyA == body;
++    Body* pivot = atA ? rod->bodyB : rod->bodyA;
++    if (!isPendulumRod(rod) || pivot->type != ObjectType::FIXED_OBJECT) return false;
++    if ((atA ? rod->getLocalAnchorA() : rod->getLocalAnchorB()).magnitudeSquared() != 0.f) return false;
++    const Vec2 localPivot = atA ? rod->getLocalAnchorB() : rod->getLocalAnchorA();
++    const Vec2 anchor = pivot->getPosition() + localPivot.rotate(pivot->getRotation());
++    const Vec2 q = body->getPosition() - anchor + halfKick * dt;
++    const double q2 = double(q.x)*q.x + double(q.y)*q.y;
++    if (q2 <= 1e-8) return false;
++    const double length = rod->getLength();
++    const double dot = (length*length - q2 - double(dt)*dt*speedSquared) / (2.0*dt);
++    const double discriminant = q2*speedSquared - dot*dot;
++    if (discriminant <= 0.0) {
++        result = halfKick + q * float(std::copysign(std::sqrt(speedSquared/q2), dot));
++    } else {
++        const Vec2 tangent = q.perp();
++        const float orientation = tangent.dot(pathAxis) < 0.f ? -1.f : 1.f;
++        const double cross = orientation * std::copysign(std::sqrt(discriminant), direction);
++        result = halfKick + q * float(dot/q2) + tangent * float(cross/q2);
++    }
++    return std::isfinite(result.x) && std::isfinite(result.y);
++}
++
+ bool applyEnergyBoundedFarEndPath(
+     std::vector<SolverData>& solverBodies,
+     const std::vector<Vec2>& prePgsV,
+     const std::vector<Body*>& ordered,
+     Vec2 n_chain) {
+-    if (ordered.size() < 3) {
+-        return false;
+-    }
+-
+-    float nMag = n_chain.magnitude();
+-    if (nMag <= kChainResidualEps) {
+-        return false;
+-    }
++    if (ordered.size() < 3) return false;
++    const float nMag = n_chain.magnitude();
++    if (nMag <= kChainResidualEps) return false;
+     n_chain = n_chain / nMag;
+ 
+-    const bool useTangent = allBodiesHavePendulumRods(ordered);
+-    std::vector<SolverData*> bodies;
+-    std::vector<Vec2> axis;
+-    std::vector<Vec2> vPre;
+-    std::vector<float> u;
+-    std::vector<float> uNow;
+-    std::vector<float> mass;
+-    bodies.reserve(ordered.size());
+-    axis.reserve(ordered.size());
+-    vPre.reserve(ordered.size());
+-    u.reserve(ordered.size());
+-    uNow.reserve(ordered.size());
+-    mass.reserve(ordered.size());
+-
+-    float incomingKe = 0.0f;
+-    bool first = true;
+-    for (Body* b : ordered) {
+-        SolverData& s = solverBodies[b->worldIndex];
+-        if (s.im <= 0.0f) {
+-            return false;
+-        }
+-        Vec2 ai = useTangent ? pendulumTangent(b, n_chain) : n_chain;
+-        Vec2 vP = prePgsVelocity(prePgsV, b, s);
+-        float ui = vP.dot(ai);
+-        float uiNow = s.v.dot(ai);
+-        if (!std::isfinite(ui) || !std::isfinite(uiNow) || !std::isfinite(s.v.x) || !std::isfinite(s.v.y)) {
+-            return false;
+-        }
+-        float m = 1.0f / s.im;
+-        if (first) {
+-            incomingKe = 0.5f * m * (vP.x * vP.x + vP.y * vP.y);
+-            if (useTangent) {
+-                float gMag = b->world.getGravity().magnitude();
+-                incomingKe += m * gMag * pendulumHeightAboveRest(b);
+-                float peak = b->world.getPendulumPeakMechE(b->worldIndex);
+-                if (peak > incomingKe) {
+-                    incomingKe = peak;
+-                }
+-            }
+-            first = false;
+-        }
+-        bodies.push_back(&s);
+-        axis.push_back(ai);
+-        vPre.push_back(vP);
+-        u.push_back(ui);
+-        uNow.push_back(uiNow);
+-        mass.push_back(m);
+-    }
+-
+-    const size_t n = ordered.size();
+-    std::vector<float> un(n, 0.0f);
+-    un[0] = 0.0f;
+-    un[n - 1] = u[0];
+-    if (useTangent && incomingKe > 0.0f && mass[n - 1] > 0.0f) {
+-        float sign = (u[0] >= 0.0f) ? 1.0f : -1.0f;
+-        if (std::abs(u[0]) <= kChainResidualEps) {
+-            sign = (axis[n - 1].dot(n_chain) >= 0.0f) ? 1.0f : -1.0f;
+-        }
+-        un[n - 1] = sign * std::sqrt(2.0f * incomingKe / mass[n - 1]);
+-    }
+-
+-    float keMapped = 0.5f * mass[n - 1] * un[n - 1] * un[n - 1];
+-    if (keMapped > incomingKe * (1.0f + 1e-8f) && keMapped > incomingKe) {
+-        un[n - 1] = std::copysign(std::sqrt(2.0f * incomingKe / mass[n - 1]), un[n - 1]);
+-    }
+-
+-    for (size_t i = 0; i < n; ++i) {
+-        if (!std::isfinite(un[i])) {
+-            return false;
+-        }
+-        SolverData& s = *bodies[i];
+-        if (useTangent) {
+-            if (i == n - 1) {
+-                s.v.x = axis[i].x * un[i];
+-                s.v.y = axis[i].y * un[i];
+-            } else {
+-                s.v.x = 0.0f;
+-                s.v.y = 0.0f;
+-            }
+-            s.w = 0.0f;
++    const bool rods = allBodiesHavePendulumRods(ordered);
++    const World& world = ordered.front()->world;
++    const float dt = world.getTimeStep() / world.getVelocitySubSteps();
++    std::vector<Vec2> velocities;
++    velocities.reserve(ordered.size());
++    for (size_t i = 0; i < ordered.size(); ++i) {
++        Body* receiver = ordered[i];
++        Body* source = ordered[(i + 1) % ordered.size()];
++        const SolverData& current = solverBodies[receiver->worldIndex];
++        const SolverData& donor = solverBodies[source->worldIndex];
++        if (current.im <= 0.f || donor.im <= 0.f) return false;
++        const Vec2 incoming = prePgsVelocity(prePgsV, source, donor);
++        Vec2 launch;
++        if (rods) {
++            const Vec2 centered = incoming - source->getForceVelocity() * 0.5f;
++            const float speedSquared = centered.magnitudeSquared() * (current.im / donor.im);
++            const float direction = centered.dot(pendulumTangent(source, n_chain));
++            if (!mappedRodVelocity(receiver, receiver->getForceVelocity() * 0.5f,
++                                   speedSquared, direction, n_chain, dt, launch)) return false;
+         } else {
+-            s.v.x = s.v.x - axis[i].x * uNow[i] + axis[i].x * un[i];
+-            s.v.y = s.v.y - axis[i].y * uNow[i] + axis[i].y * un[i];
++            launch = current.v + n_chain * (incoming.dot(n_chain) - current.v.dot(n_chain));
+         }
++        if (!std::isfinite(launch.x) || !std::isfinite(launch.y)) return false;
++        velocities.push_back(launch);
+     }
+-    if (useTangent) {
+-        for (size_t i = 0; i + 1 < n; ++i) {
+-            ordered[i]->world.setPendulumPeakMechE(ordered[i]->worldIndex, 0.0f);
+-        }
+-        ordered.back()->world.setPendulumPeakMechE(ordered.back()->worldIndex, incomingKe);
++    for (size_t i = 0; i < ordered.size(); ++i) {
++        solverBodies[ordered[i]->worldIndex].v = velocities[i];
+     }
+     return true;
+ }
+diff --git a/cpp/tests/chain-residual_tests.cpp b/cpp/tests/chain-residual_tests.cpp
+index cacc94e..523f6de 100644
+--- a/cpp/tests/chain-residual_tests.cpp
++++ b/cpp/tests/chain-residual_tests.cpp
+@@ -851,3 +851,27 @@ TEST(ChainResidual, CentralPairHonorsForceCompensatedLaunch) {
+     EXPECT_NEAR(b->getVelocityX() - a->getVelocityX(), 4.f, 1e-4f);
+ #endif
+ }
++
++TEST(ChainResidual, AnElasticTransferCannotSpendAnEarlierReleaseHeight) {
++    World world;
++    world.setGravity(0.f, 9.8f);
++    for (int i = 0; i < 5; ++i) {
++        const float x = i * .804f;
++        world.createBody(100+i, createBoxOptions(x, 0, 0, true));
++        auto bob = createCircleOptions(i == 0 ? -3.f : x, i == 0 ? std::sqrt(7.f) : 4.f, 1.f);
++        bob["radius"] = .4f;
++        world.createBody(200+i, bob);
++        world.createDistanceJoint(300+i, 100+i, 200+i, 0, 0, 0, 0, 4.f);
++    }
++    world.step();
++    Body* driver = world.getBody(200);
++    driver->setX(.01f);
++    driver->setY(4.f);
++    driver->setVelocity(Vec2(1, 0));
++    world.getBody(204)->setAngularVelocity(2.f);
++    world.step();
++    ASSERT_GE(world.getLastChainResidual().appliedPathCount, 1);
++    Body* receiver = world.getBody(204);
++    EXPECT_NEAR(receiver->getVelocityX(), 1.f, .025f);
++    EXPECT_FLOAT_EQ(receiver->getAngularVelocity(), 2.f);
++}

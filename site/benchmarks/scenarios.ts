@@ -1,14 +1,28 @@
+import { fillHighDensity, fillStacks, STACK_BODY_COUNT } from "./piles";
+import { circlePile } from "./circle-pile";
+import { ballReturn } from "./ball-return";
+import { precisionStage } from "./precision-stage";
 import { PhysicsEngineAdapter } from "../utils/physics-protocol";
 
 export interface Scenario {
 	name: string;
+	help?: string;
 	/** Vertical camera bounds in world units, including visual padding. */
 	viewY?: { top: number; bottom: number };
 	viewWidth?: number;
 	compareThreads?: boolean;
-	setup(adapter: PhysicsEngineAdapter): void;
-	/** Instantaneous sample. `null` means the series ended (e.g. escaped). */
-	getMetric(adapter: PhysicsEngineAdapter, state: any): number | null;
+	compareKrb?: boolean;
+	stepTiming?: boolean;
+	captureDuration?: number;
+	csvMetric?: string;
+	sampleInterval?: number;
+	xAxis?: { label: string; column: string; value(state: any): number };
+	csvExtras?: Record<string, (state: any) => number>;
+	setup(adapter: PhysicsEngineAdapter, state: any): void;
+	afterStep?(adapter: PhysicsEngineAdapter, state: any, step: number): void;
+	drawOverlay?(worldContext: CanvasRenderingContext2D, state: any): void;
+	/** Instantaneous sample. `null` means the series ended (e.g. escaped); undefined means no measurement yet. */
+	getMetric(adapter: PhysicsEngineAdapter, state: any): number | null | undefined;
 	metricLabel: string;
 	/** Dataset B energy scenes: chart/export as E/E0 vs simulation time. */
 	tracksEnergy?: boolean;
@@ -45,6 +59,7 @@ function energyRatio(
 
 export const LargeStackScenario: Scenario = {
 	name: "Large Stack",
+	help: "Measures the time to step a stack of boxes under gravity.",
 	metricLabel: "Avg Step Time (ms)",
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
@@ -67,19 +82,14 @@ export const LargeStackScenario: Scenario = {
 
 export const HighDensityScenario: Scenario = {
 	name: "High Density",
+	compareKrb: true,
+	stepTiming: true,
+	help: "Measures step time for 500 circles settling in a container.",
 	metricLabel: "Avg Step Time (ms)",
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
-		// Ground & Walls
-		adapter.createBox("ground", 0, 5, 12, 1, true, { color: "#333" });
-		adapter.createBox("left", -6, 0, 1, 10, true, { color: "#333" });
-		adapter.createBox("right", 6, 0, 1, 10, true, { color: "#333" });
-
-		for (let i = 0; i < 500; i++) {
-			adapter.createCircle(`c-${i}`, (Math.random() - 0.5) * 10, -Math.random() * 10, 0.2, false, {
-				color: "#00f2ff",
-			});
-		}
+		adapter.enableSleeping?.();
+		fillHighDensity(adapter);
 	},
 	getMetric(adapter, state) {
 		return state.avgStepTime || 0;
@@ -88,6 +98,7 @@ export const HighDensityScenario: Scenario = {
 
 export const NewtonsCradleScenario: Scenario = {
 	name: "Newton's Cradle",
+	help: "Tracks the ratio of current to initial energy as the hanging balls collide.",
 	metricLabel: "Energy / E0",
 	tracksEnergy: true,
 	setup(adapter: PhysicsEngineAdapter) {
@@ -140,7 +151,9 @@ export const NewtonsCradleScenario: Scenario = {
 };
 
 export const ConservationOfEnergyScenario: Scenario = {
+	compareKrb: true,
 	name: "Conservation of Energy",
+	help: "Tracks the maximum height in each two-second window.",
 	metricLabel: "Max Height (2s)",
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
@@ -234,6 +247,7 @@ export const ConservationOfEnergyScenario: Scenario = {
 
 export const HighPressureBouncyCircleScenario: Scenario = {
 	name: "High-Pressure Bouncy Circle",
+	help: "Tracks the energy of a bouncing circle in a confined space.",
 	metricLabel: "Energy / E0",
 	tracksEnergy: true,
 	setup(adapter: PhysicsEngineAdapter) {
@@ -284,6 +298,7 @@ export const HighPressureBouncyCircleScenario: Scenario = {
 
 export const FloorBounceScenario: Scenario = {
 	name: "Floor Bounce",
+	help: "Tracks the ratio of current to initial energy for a ball bouncing on a floor.",
 	viewY: { top: -1.5, bottom: 11.5 },
 	metricLabel: "Energy / E0",
 	tracksEnergy: true,
@@ -313,7 +328,9 @@ export const FloorBounceScenario: Scenario = {
 };
 
 export const HeavyOnLightStackScenario: Scenario = {
+	compareKrb: true,
 	name: "Heavy-on-Light Stack",
+	help: "Measures jitter in a stack with a heavy load on top.",
 	metricLabel: "Total Jitter (px)",
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
@@ -367,6 +384,7 @@ export const HeavyOnLightStackScenario: Scenario = {
 
 export const RagdollScenario: Scenario = {
 	name: "Ragdoll Stress Test",
+	help: "Measures step time for jointed ragdolls.",
 	metricLabel: "Avg Step Time (ms)",
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
@@ -450,8 +468,9 @@ export const RagdollScenario: Scenario = {
 
 const independentPairs: Scenario = {
 	name: "512 Independent Pairs",
+	help: "Measures step time for independent pairs of bodies.",
 	metricLabel: "Avg Step Time (ms)",
-	compareThreads: true,
+	stepTiming: true,
 	viewWidth: 81,
 	viewY: { top: -21, bottom: 21 },
 	setup(adapter) {
@@ -462,9 +481,43 @@ const independentPairs: Scenario = {
 			const first = 2 * pair + 1;
 			// Opposite tangential velocities keep each pair rotating about its own center.
 			const options = { canSleep: false, linearDamping: 0 };
-			adapter.createCircle(first, x - 0.5, y, 0.25, false, { ...options, vy: -0.5 });
-			adapter.createCircle(first + 1, x + 0.5, y, 0.25, false, { ...options, vy: 0.5 });
+			adapter.createCircle(first, x - 0.5, y, 0.25, false, { ...options, vy: -0.5, color: "#00f2ff" });
+			adapter.createCircle(first + 1, x + 0.5, y, 0.25, false, { ...options, vy: 0.5, color: "#a855f7" });
 			adapter.createDistanceJoint(pair + 1, first, first + 1, { length: 1 });
+		}
+	},
+	getMetric(_adapter, state) {
+		return state.avgStepTime ?? null;
+	},
+};
+
+const springChains: Scenario = {
+	name: "Spring Chains",
+	help: "Measures step time for 32 independent chains of 32 bodies. Compare worker scheduling with MT vs ST.",
+	metricLabel: "Avg Step Time (ms)",
+	compareThreads: true,
+	stepTiming: true,
+	viewWidth: 71,
+	viewY: { top: -26, bottom: 26 },
+	setup(adapter) {
+		if (!adapter.createSpringJoint) throw new Error("This scenario requires spring joints.");
+		adapter.setGravity(0, 0);
+		const colors = ["#00f2ff", "#60a5fa", "#a78bfa", "#f472b6"];
+		for (let chain = 0; chain < 32; chain++) {
+			for (let link = 0; link < 32; link++) {
+				const id = chain * 32 + link + 1;
+				const x = ((chain % 2) - 0.5) * 35 + link - 15.5;
+				const y = (Math.floor(chain / 2) - 7.5) * 3;
+				adapter.createCircle(id, x, y, 0.2, false, {
+					canSleep: false,
+					linearDamping: 0,
+					mass: 1,
+					vx: link % 2 ? 0.5 : -0.5,
+					color: colors[chain % colors.length],
+				});
+				if (link > 0)
+					adapter.createSpringJoint(id, id - 1, id, { length: 1, frequencyHz: 5, dampingRatio: 0.7 });
+			}
 		}
 	},
 	getMetric(_adapter, state) {
@@ -475,7 +528,34 @@ const independentPairs: Scenario = {
 export const scenarios: Record<string, Scenario> = {
 	"large-stack": LargeStackScenario,
 	"independent-pairs": independentPairs,
+	"spring-chains": springChains,
+	"precision-stage": precisionStage,
 	"high-density": HighDensityScenario,
+	"circle-pile": circlePile,
+	"arcade-ball-return": ballReturn,
+	"pile-sleep": {
+		name: "Pile Settling",
+		help: "Eight stacks of five boxes settle for 30 simulated seconds. The chart counts sleeping boxes using each engine’s own sleep policy. Select KRB to compare the same Gearbox2D build on the same layout.",
+		metricLabel: "Sleeping boxes (of 40)",
+		compareKrb: true,
+		captureDuration: 30,
+		csvMetric: "sleeping_boxes",
+		viewWidth: 17,
+		viewY: { top: 0, bottom: 6 },
+		setup(adapter) {
+			adapter.clear();
+			adapter.enableSleeping?.();
+			adapter.setGravity(0, 9.8);
+			fillStacks(adapter);
+		},
+		getMetric(adapter) {
+			let sleeping = 0;
+			for (let id = 1; id <= STACK_BODY_COUNT; id++) {
+				if (adapter.isBodySleeping(id)) sleeping++;
+			}
+			return sleeping;
+		},
+	},
 	"floor-bounce": FloorBounceScenario,
 	"newtons-cradle": NewtonsCradleScenario,
 	"bouncy-circle": HighPressureBouncyCircleScenario,

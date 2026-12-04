@@ -1,10 +1,12 @@
-import { PhysicsEngineAdapter, DebugFrame, ShapeType, JointType } from "../../physics-protocol";
+import { springCoefficients } from "./spring-coefficients";
+import { PhysicsEngineAdapter, DebugFrame, ShapeType, JointType, SpringOptions } from "../../physics-protocol";
 
 // --- Matter.js Adapter ---
 export class MatterAdapter implements PhysicsEngineAdapter {
 	private engine: any = null;
 	private world: any = null;
 	private Matter: any = (window as any).Matter;
+	private springs: Array<() => void> = [];
 	private readonly SCALE = 100;
 	private bodies = new Map<number | string, any>();
 
@@ -15,11 +17,13 @@ export class MatterAdapter implements PhysicsEngineAdapter {
 			enableSleeping: false,
 		});
 		this.world = this.engine.world;
-		// Adjust gravity to feel similar to the other engines at this scale
-		this.world.gravity.y = 1.0;
+		// Convert world units/s² to Matter's pixels/ms².
+		this.world.gravity.scale = this.SCALE / 1_000_000;
+		this.setGravity(0, 9.8);
 	}
 
 	step(dt: number): void {
+		for (const apply of this.springs) apply();
 		this.Matter.Engine.update(this.engine, dt * 1000);
 	}
 
@@ -95,6 +99,7 @@ export class MatterAdapter implements PhysicsEngineAdapter {
 	clear(): void {
 		this.Matter.Composite.clear(this.world, false);
 		this.bodies.clear();
+		this.springs.length = 0;
 	}
 
 	createBox(
@@ -148,6 +153,28 @@ export class MatterAdapter implements PhysicsEngineAdapter {
 			});
 		}
 		this.bodies.set(id, body);
+	}
+
+	createSpringJoint(_id: number, a: number, b: number, options: SpringOptions): void {
+		const bodyA = this.bodies.get(a);
+		const bodyB = this.bodies.get(b);
+		const { stiffness, damping } = springCoefficients(bodyA.inverseMass, bodyB.inverseMass, options);
+		// Matter.Constraint stiffness is dimensionless. Apply the physical spring
+		// force through Matter's integrator, converting pixels/ms² and m/s.
+		this.springs.push(() => {
+			const dx = bodyB.position.x - bodyA.position.x;
+			const dy = bodyB.position.y - bodyA.position.y;
+			const length = Math.hypot(dx, dy);
+			if (length === 0) return;
+			const nx = dx / length,
+				ny = dy / length;
+			const va = this.getVelocity(a),
+				vb = this.getVelocity(b);
+			const speed = (vb.x - va.x) * nx + (vb.y - va.y) * ny;
+			const force = ((stiffness * (length / this.SCALE - options.length) + damping * speed) * this.SCALE) / 1e6;
+			this.Matter.Body.applyForce(bodyA, bodyA.position, { x: nx * force, y: ny * force });
+			this.Matter.Body.applyForce(bodyB, bodyB.position, { x: -nx * force, y: -ny * force });
+		});
 	}
 
 	createDistanceJoint(
@@ -224,6 +251,14 @@ export class MatterAdapter implements PhysicsEngineAdapter {
 		return this.Matter.Composite.allBodies(this.world).length;
 	}
 
+	enableSleeping(): void {
+		this.engine.enableSleeping = true;
+	}
+
+	isBodySleeping(id: number | string): boolean {
+		return this.bodies.get(id).isSleeping;
+	}
+
 	getVelocity(id: number | string): { x: number; y: number } {
 		const body = this.bodies.get(id);
 		if (!body) return { x: 0, y: 0 };
@@ -240,8 +275,8 @@ export class MatterAdapter implements PhysicsEngineAdapter {
 
 	setGravity(x: number, y: number): void {
 		if (this.world) {
-			this.world.gravity.x = x / 9.8;
-			this.world.gravity.y = y / 9.8;
+			this.world.gravity.x = x;
+			this.world.gravity.y = y;
 		}
 	}
 }

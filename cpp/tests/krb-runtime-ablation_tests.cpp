@@ -79,3 +79,37 @@ TEST(KrbRuntimeAblation, FloorBounceOffGainsRelativeToOn) {
 	EXPECT_GT(off, on + 0.05f) << "KRB off must gain energy relative to KRB on";
 #endif
 }
+
+TEST(KrbRuntimeAblation, DissipativeDiskSettlesAndSleepsWithoutKrb) {
+	World world;
+	world.setHasKrb(false);
+	world.setGravity(0.0f, 9.8f);
+	world.setTimeStep(1.0f / 60.0f);
+	auto floor = bodyOptions(0.0f, 0.5f, 0.0f);
+	floor.properties["type"] = (int)ObjectType::FIXED_OBJECT;
+	floor.properties["restitution"] = 0.35f;
+	world.createBody(1, floor);
+	auto disk = bodyOptions(0.0f, -1.0f, 1.0f);
+	disk.properties["shape"] = (int)ObjectShape::CIRCLE;
+	disk.properties["radius"] = 0.22f;
+	disk.properties["restitution"] = 0.35f;
+	disk.properties["linearDamping"] = 0.0f;
+	disk.properties["canSleep"] = false;
+	world.createBody(2, disk);
+
+	Body* ball = world.getBody(2);
+	bool rebounded = false;
+	for (int step = 0; step < 600; ++step) {
+		world.step();
+		if (ball->getVelocityY() < -0.5f) rebounded = true;
+	}
+	EXPECT_TRUE(rebounded);
+	for (int step = 0; step < 60; ++step) {
+		world.step();
+		ASSERT_NEAR(ball->getVelocityY(), 0.0f, 1e-4f);
+	}
+	ball->canSleep = true;
+	for (int step = 0; step < 120; ++step) world.step();
+	EXPECT_TRUE(ball->isSleeping);
+	EXPECT_NEAR(ball->getY(), -0.22f, 0.02f);
+}

@@ -2,60 +2,93 @@
 #include "body.h"
 #include "world.h"
 #include "simd-math.h"
-#include <algorithm>
 #include <cmath>
 
-HingeJoint::HingeJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchorB, Stabilization stabilization)
-    : Joint(id, a, b), localAnchorA(anchorA), localAnchorB(anchorB), stabilization(stabilization), impulse(0, 0) {}
+HingeJoint::HingeJoint(int id, Body* a, Body* b, Vec2 anchorA, Vec2 anchorB)
+    : Joint(id, a, b), localAnchorA(anchorA), localAnchorB(anchorB), impulse(0, 0) {}
 
-void HingeJoint::preSolve(float dt) {
-    _dt = dt;
+Vec2 HingeJoint::independentAxis(float rotA, float rotB, float shareA) const {
+    // Two distinct pins between the same bodies fix relative rotation.
+    // The first pin already fixes translation. At the second only motion
+    // perpendicular to the line between pins is independent. An axial
+    // impulse here can accumulate against the first pin without doing work,
+    // then leak into motion when the cached world impulse is reused.
+    const auto& adjacent = bodyA->joints.size() <= bodyB->joints.size() ? bodyA->joints : bodyB->joints;
+    if (adjacent.size() < 2) return {};
+    for (Joint* other : adjacent) {
+        if (other->id == id) break; // Includes a distance joint wrapping this pin.
+        const bool forward = other->bodyA == bodyA && other->bodyB == bodyB;
+        if (!forward && !(other->bodyA == bodyB && other->bodyB == bodyA)) continue;
+        if (other->getType() != JointType::HINGE &&
+            !(other->getType() == JointType::DISTANCE && other->getLength() == 0.0f)) continue;
+        const Vec2 otherA = forward ? other->getLocalAnchorA() : other->getLocalAnchorB();
+        const Vec2 otherB = forward ? other->getLocalAnchorB() : other->getLocalAnchorA();
+        // Difference of the two mass-weighted impulse application points.
+        const Vec2 line = (localAnchorA - otherA).rotate(rotA) * (1.0f - shareA)
+                        + (localAnchorB - otherB).rotate(rotB) * shareA;
+        const Vec2 axis = Vec2(-line.y, line.x);
+        if (axis.dot(axis) > 0.0f) return axis;
+    }
+    return {}; // No distinct earlier pin. Solve both axes.
+}
+
+void HingeJoint::preSolve(float /*dt*/) {
     float rotA = bodyA->getRotation();
     float rotB = bodyB->getRotation();
     rA = localAnchorA.rotate(rotA);
     rB = localAnchorB.rotate(rotB);
+
     float imA = bodyA->getInverseMass();
     float imB = bodyB->getInverseMass();
     float iIA = bodyA->getInverseInertia();
     float iIB = bodyB->getInverseInertia();
+
+    // Apply the equal and opposite impulses at one world point. Otherwise
+    // even a small anchor gap gives the pair a net torque. Split the gap
+    // like a translation-only position correction: preserve the pair's
+    // center of mass and leave a fixed or kinematic anchor in place.
+    const Vec2 gap = (bodyB->getPosition() - bodyA->getPosition()) + (rB - rA);
+    const float shareA = imA + imB > 0.0f ? imA / (imA + imB) : 0.5f;
+    rA += gap * shareA;
+    rB -= gap * (1.0f - shareA);
+
     massMatrix[0][0] = imA + imB + iIA * rA.y * rA.y + iIB * rB.y * rB.y;
     massMatrix[0][1] = -iIA * rA.x * rA.y - iIB * rB.x * rB.y;
     massMatrix[1][0] = massMatrix[0][1];
     massMatrix[1][1] = imA + imB + iIA * rA.x * rA.x + iIB * rB.x * rB.x;
-    float det = massMatrix[0][0] * massMatrix[1][1] - massMatrix[0][1] * massMatrix[1][0];
-    if (std::abs(det) > 1e-6f) {
-        float invDet = 1.0f / det;
-        float k00 = massMatrix[0][0], k01 = massMatrix[0][1], k11 = massMatrix[1][1];
-        massMatrix[0][0] = k11 * invDet; massMatrix[0][1] = -k01 * invDet;
-        massMatrix[1][0] = -k01 * invDet; massMatrix[1][1] = k00 * invDet;
-    } else {
-        massMatrix[0][0] = massMatrix[0][1] = massMatrix[1][0] = massMatrix[1][1] = 0.0f;
-    }
-    bias = Vec2();
-    if (stabilization == Stabilization::VelocityAndPosition) {
-        const Vec2 error = (bodyB->getPosition() + rB) - (bodyA->getPosition() + rA);
-        bias = error * (BAUMGARTE_FACTOR / dt);
-#ifndef GEARBOX_DISABLE_KRB
-        if (bodyA->world.getHasKrb()) {
-            bias -= bodyB->getForceVelocity() - bodyA->getForceVelocity();
-        }
-#endif
-        const float age = std::min(bodyA->timeSinceWake, bodyB->timeSinceWake);
-        if (age < 25.0f * dt && (bodyA->sleptOnSupport || bodyB->sleptOnSupport)) {
-            bias = Vec2();
-        }
-    }
 
-    // Sleep zeroed v; applying the rest-holding impulse would dump it as KE.
-    // Keep the accumulator so PGS continues from support, but skip the apply.
-    const float warmAge = std::min(bodyA->timeSinceWake, bodyB->timeSinceWake);
-    if (bodyA->isSleeping && bodyB->isSleeping) return;
-    if (stabilization == Stabilization::PositionOnly || warmAge >= 25.0f * dt || (!bodyA->sleptOnSupport && !bodyB->sleptOnSupport)) {
-        bodyA->setVelocityInternal(bodyA->getVelocity() - impulse * imA);
-        bodyA->setAngularVelocityInternal(bodyA->getAngularVelocity() - rA.cross(impulse) * iIA);
-        bodyB->setVelocityInternal(bodyB->getVelocity() + impulse * imB);
-        bodyB->setAngularVelocityInternal(bodyB->getAngularVelocity() + rB.cross(impulse) * iIB);
+    const Vec2 axis = independentAxis(rotA, rotB, shareA);
+    const float norm2 = axis.dot(axis);
+    if (norm2 > 0.0f) {
+        // Restricted inverse mass n n^T / (n^T K n) works unchanged in
+        // every solve path. Project the cached impulse onto the same line.
+        const float k = axis.x * (massMatrix[0][0] * axis.x + massMatrix[0][1] * axis.y)
+                      + axis.y * (massMatrix[1][0] * axis.x + massMatrix[1][1] * axis.y);
+        const float inv = k > 0.0f ? 1.0f / k : 0.0f;
+        massMatrix[0][0] = axis.x * axis.x * inv;
+        massMatrix[0][1] = massMatrix[1][0] = axis.x * axis.y * inv;
+        massMatrix[1][1] = axis.y * axis.y * inv;
+        impulse = axis * (axis.dot(impulse) / norm2);
+    } else {
+        float det = massMatrix[0][0] * massMatrix[1][1] - massMatrix[0][1] * massMatrix[1][0];
+        if (std::abs(det) > 1e-6f) {
+            float invDet = 1.0f / det;
+            float k00 = massMatrix[0][0], k01 = massMatrix[0][1], k11 = massMatrix[1][1];
+            massMatrix[0][0] = k11 * invDet; massMatrix[0][1] = -k01 * invDet;
+            massMatrix[1][0] = -k01 * invDet; massMatrix[1][1] = k00 * invDet;
+        } else {
+            massMatrix[0][0] = massMatrix[0][1] = massMatrix[1][0] = massMatrix[1][1] = 0.0f;
+        }
     }
+    // All point constraints (including zero-length rods) target zero
+    // relative velocity. Feeding geometric error into only some rows can
+    // build opposing cached impulses in a redundant pair. solvePosition
+    // closes the gap at the actual anchors without driving the velocity solve.
+    if (bodyA->isSleeping && bodyB->isSleeping) return;
+    bodyA->setVelocityInternal(bodyA->getVelocity() - impulse * imA);
+    bodyA->setAngularVelocityInternal(bodyA->getAngularVelocity() - rA.cross(impulse) * iIA);
+    bodyB->setVelocityInternal(bodyB->getVelocity() + impulse * imB);
+    bodyB->setAngularVelocityInternal(bodyB->getAngularVelocity() + rB.cross(impulse) * iIB);
 }
 
 void HingeJoint::solve() {
@@ -64,8 +97,8 @@ void HingeJoint::solve() {
     Vec2 vrA(-bodyA->getAngularVelocity() * rA.y, bodyA->getAngularVelocity() * rA.x);
     Vec2 vrB(-bodyB->getAngularVelocity() * rB.y, bodyB->getAngularVelocity() * rB.x);
     Vec2 Cdot = (bodyB->getVelocity() + vrB) - (bodyA->getVelocity() + vrA);
-    Vec2 lambda(-(massMatrix[0][0] * (Cdot.x + bias.x) + massMatrix[0][1] * (Cdot.y + bias.y)), 
-                -(massMatrix[1][0] * (Cdot.x + bias.x) + massMatrix[1][1] * (Cdot.y + bias.y)));
+    Vec2 lambda(-(massMatrix[0][0] * Cdot.x + massMatrix[0][1] * Cdot.y),
+                -(massMatrix[1][0] * Cdot.x + massMatrix[1][1] * Cdot.y));
     if (std::isfinite(lambda.x) && std::isfinite(lambda.y)) {
         impulse = impulse + lambda;
         if (imA > 0.0f) { bodyA->setVelocityInternal(bodyA->getVelocity() - lambda * imA); bodyA->setAngularVelocityInternal(bodyA->getAngularVelocity() - rA.cross(lambda) * iIA); }
@@ -80,8 +113,8 @@ void HingeJoint::solveFast() {
     Vec2 vrA(-sA.w * rA.y, sA.w * rA.x);
     Vec2 vrB(-sB.w * rB.y, sB.w * rB.x);
     Vec2 Cdot = (sB.v + vrB) - (sA.v + vrA);
-    Vec2 lambda(-(massMatrix[0][0] * (Cdot.x + bias.x) + massMatrix[0][1] * (Cdot.y + bias.y)), 
-                -(massMatrix[1][0] * (Cdot.x + bias.x) + massMatrix[1][1] * (Cdot.y + bias.y)));
+    Vec2 lambda(-(massMatrix[0][0] * Cdot.x + massMatrix[0][1] * Cdot.y),
+                -(massMatrix[1][0] * Cdot.x + massMatrix[1][1] * Cdot.y));
 
     if (std::isfinite(lambda.x) && std::isfinite(lambda.y)) {
         impulse = impulse + lambda;
@@ -104,9 +137,6 @@ void HingeJoint::solveFastSIMD(HingeJoint** joints) {
     V128 m00 = v128_make_f32(joints[0]->massMatrix[0][0], joints[1]->massMatrix[0][0], joints[2]->massMatrix[0][0], joints[3]->massMatrix[0][0]);
     V128 m01 = v128_make_f32(joints[0]->massMatrix[0][1], joints[1]->massMatrix[0][1], joints[2]->massMatrix[0][1], joints[3]->massMatrix[0][1]);
     V128 m11 = v128_make_f32(joints[0]->massMatrix[1][1], joints[1]->massMatrix[1][1], joints[2]->massMatrix[1][1], joints[3]->massMatrix[1][1]);
-
-    V128 biasX = v128_make_f32(joints[0]->bias.x, joints[1]->bias.x, joints[2]->bias.x, joints[3]->bias.x);
-    V128 biasY = v128_make_f32(joints[0]->bias.y, joints[1]->bias.y, joints[2]->bias.y, joints[3]->bias.y);
 
     V128 rAx = v128_make_f32(joints[0]->rA.x, joints[1]->rA.x, joints[2]->rA.x, joints[3]->rA.x);
     V128 rAy = v128_make_f32(joints[0]->rA.y, joints[1]->rA.y, joints[2]->rA.y, joints[3]->rA.y);
@@ -142,11 +172,8 @@ void HingeJoint::solveFastSIMD(HingeJoint** joints) {
     V128 CdotX = v128_sub_f32(v128_add_f32(vBx, vrBx), v128_add_f32(vAx, vrAx));
     V128 CdotY = v128_sub_f32(v128_add_f32(vBy, vrBy), v128_add_f32(vAy, vrAy));
 
-    V128 termX = v128_add_f32(CdotX, biasX);
-    V128 termY = v128_add_f32(CdotY, biasY);
-
-    V128 lambdaX = v128_mul_f32(v128_splat_f32(-1.0f), v128_add_f32(v128_mul_f32(m00, termX), v128_mul_f32(m01, termY)));
-    V128 lambdaY = v128_mul_f32(v128_splat_f32(-1.0f), v128_add_f32(v128_mul_f32(m01, termX), v128_mul_f32(m11, termY)));
+    V128 lambdaX = v128_mul_f32(v128_splat_f32(-1.0f), v128_add_f32(v128_mul_f32(m00, CdotX), v128_mul_f32(m01, CdotY)));
+    V128 lambdaY = v128_mul_f32(v128_splat_f32(-1.0f), v128_add_f32(v128_mul_f32(m01, CdotX), v128_mul_f32(m11, CdotY)));
 
     // Finiteness check
     V128 finite = v128_and(v128_is_finite(lambdaX), v128_is_finite(lambdaY));
@@ -213,12 +240,6 @@ void HingeJoint::solvePosition() {
     if (Cmag < PENETRATION_SLOP) return;
 
     Vec2 correction = C * BAUMGARTE_FACTOR;
-    // Frozen hinge C after sleep() is rest error, not impact. Same travel=0
-    // identity as overlapping non-bounce contacts. Function still runs.
-    const float posAge = std::min(bodyA->timeSinceWake, bodyB->timeSinceWake);
-    if (stabilization == Stabilization::VelocityAndPosition && posAge < 25.0f * std::max(_dt, 1e-6f) && (bodyA->sleptOnSupport || bodyB->sleptOnSupport)) {
-        correction = Vec2(0.0f, 0.0f);
-    }
     float corrMag = correction.magnitude();
     if (corrMag > maxCorrection) {
         correction = (correction / corrMag) * maxCorrection;

@@ -32,15 +32,15 @@ LOG_ENERGY_SRC = studies/kinematic_restitution_balancing/log-energy.cpp
 LOG_TIMING_SRC = studies/kinematic_restitution_balancing/log-timing.cpp
 
 # Source files
-SRC = $(wildcard $(SRC_DIR)/*.cpp) $(wildcard $(SRC_DIR)/world/*.cpp) $(wildcard $(SRC_DIR)/world/island/*.cpp) $(wildcard $(SRC_DIR)/solvers/*.cpp) $(wildcard $(SRC_DIR)/nav/*.cpp)
+SRC = $(wildcard third_party/clipper2/*.cpp) $(wildcard $(SRC_DIR)/*.cpp) $(wildcard $(SRC_DIR)/world/*.cpp) $(wildcard $(SRC_DIR)/world/island/*.cpp) $(wildcard $(SRC_DIR)/solvers/*.cpp) $(wildcard $(SRC_DIR)/nav/*.cpp)
 
 # Output files
 OUTPUT_JS_MT = $(BUILD_DIR)/gearbox-module-mt.js
 OUTPUT_JS_ST = $(BUILD_DIR)/gearbox-module-st.js
 
 # C++ compiler flags
-COMMON_FLAGS = -O3 -msimd128 -s WASM=1 --bind -s MODULARIZE=1 -s EXPORT_ES6=1 -s ENVIRONMENT='web,worker' -I$(HIGHWAY_DIR)
-MT_FLAGS = -pthread -s PTHREAD_POOL_SIZE=4 -s ALLOW_MEMORY_GROWTH=1 -DGEARBOX_MT
+COMMON_FLAGS = -O3 -msimd128 -s WASM=1 --bind -s MODULARIZE=1 -s EXPORT_ES6=1 -s ENVIRONMENT='web,worker' -I$(HIGHWAY_DIR) -Ithird_party/clipper2/include
+MT_FLAGS = -flto -pthread -s PTHREAD_POOL_SIZE=4 -s ALLOW_MEMORY_GROWTH=1 -DGEARBOX_MT
 # HEAP8 is reassigned on the module each time the heap grows (emscripten updateMemoryViews).
 ST_FLAGS = -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=268435456 -sEXPORTED_RUNTIME_METHODS=HEAP8
 
@@ -55,11 +55,11 @@ ifeq ($(GEARBOX_DISABLE_KRB),1)
 KRB_FLAGS = -DGEARBOX_DISABLE_KRB
 endif
 
-GTEST_FLAGS = -I$(GTEST_DIR)/include -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread -DGEARBOX_MT $(KRB_FLAGS)
+GTEST_FLAGS = -DGEARBOX_AERO_TEST -I$(GTEST_DIR)/include -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -Ithird_party/clipper2/include -pthread -DGEARBOX_MT $(KRB_FLAGS)
 # Saucers ships the single-threaded wasm module. `make test` always defines
 # GEARBOX_MT, which splits small pair lists so the 5-sensor wall drop never runs.
-GTEST_FLAGS_ST = -I$(GTEST_DIR)/include -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread $(KRB_FLAGS)
-BENCH_FLAGS = -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -pthread -DGEARBOX_MT -O3 -march=native -mfma $(KRB_FLAGS)
+GTEST_FLAGS_ST = -DGEARBOX_AERO_TEST -I$(GTEST_DIR)/include -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -Ithird_party/clipper2/include -pthread $(KRB_FLAGS)
+BENCH_FLAGS = -I$(INCLUDE_DIR) -I$(HIGHWAY_DIR) -Ithird_party/clipper2/include -pthread -DGEARBOX_MT -O3 -march=native -mfma $(KRB_FLAGS)
 
 # Default target to build the project
 all: wasm

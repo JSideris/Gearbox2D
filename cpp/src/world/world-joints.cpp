@@ -15,6 +15,7 @@ int World::createHingeJoint(int id, int bodyAId, int bodyBId, float anchorAX, fl
     auto joint = std::make_unique<HingeJoint>(id, itA->second, itB->second, Vec2(anchorAX, anchorAY), Vec2(anchorBX, anchorBY));
     itA->second->joints.push_back(joint.get());
     itB->second->joints.push_back(joint.get());
+    awakeJointGraphValid = false;
     jointsMap[id] = std::move(joint);
     return id;
 }
@@ -29,6 +30,7 @@ int World::createDistanceJoint(int id, int bodyAId, int bodyBId, float anchorAX,
     distanceJoints.push_back(joint.get());
     itA->second->joints.push_back(joint.get());
     itB->second->joints.push_back(joint.get());
+    awakeJointGraphValid = false;
     jointsMap[id] = std::move(joint);
     return id;
 }
@@ -43,6 +45,7 @@ int World::createSpringJoint(int id, int bodyAId, int bodyBId, float anchorAX, f
     springJoints.push_back(joint.get());
     itA->second->joints.push_back(joint.get());
     itB->second->joints.push_back(joint.get());
+    awakeJointGraphValid = false;
     jointsMap[id] = std::move(joint);
     return id;
 }
@@ -66,6 +69,7 @@ int World::createGearJoint(int id, int joint1Id, int joint2Id, float ratio) {
     addUnique(h2->bodyA, joint.get());
     addUnique(h2->bodyB, joint.get());
     
+    awakeJointGraphValid = false;
     jointsMap[id] = std::move(joint);
     return id;
 }
@@ -119,6 +123,7 @@ void World::removeJoint(int id) {
             removeJointFromBody(gear->joint2->bodyB);
         }
         
+        awakeJointGraphValid = false;
         jointsMap.erase(id);
     }
 }

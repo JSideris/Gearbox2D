@@ -181,3 +181,89 @@ TEST_F(SpringJointTest, RestLengthEditWakesSleepingBodiesAndChangesSeparation) {
 
     EXPECT_NEAR(centerDistance(a, b), 3.0f, 0.05f);
 }
+
+// Two centered springs and three equal masses. Velocities (-v/2, v, -v/2)
+// isolate a single damped mode with squared frequency 3/2 times the pair's.
+TEST_F(SpringJointTest, LightlyDampedModeTracksItsPhysicalPeakAndPhase) {
+    constexpr double omega = 2.0 * M_PI * 1.5;
+    constexpr double decay = 1.5 * 0.08 * omega;
+    const double wd = std::sqrt(1.5 * omega * omega - decay * decay);
+    for (int rate : {30, 60, 120}) {
+        SCOPED_TRACE(rate);
+        World w;
+        w.setGravity(0, 0);
+        w.setTimeStep(1.f / rate);
+        for (int i = 0; i < 3; ++i) {
+            auto o = createOptions(i - 1.f, 0.f);
+            o["radius"] = 0.015f;
+            o["vx"] = i == 1 ? 0.6f : -0.3f;
+            o["linearDamping"] = 0.f;
+            o["canSleep"] = false;
+            w.createBody(i + 1, o);
+            if (i) w.createSpringJoint(i, i, i + 1, 0, 0, 0, 0, 1, 1.5f, 0.08f);
+        }
+        double squaredError = 0, peak = 0, peakTime = 0;
+        for (int frame = 1; frame <= 2 * rate; ++frame) {
+            w.step();
+            double t = static_cast<double>(frame) / rate;
+            double reference = 0.6 * std::exp(-decay * t) * std::sin(wd * t) / wd;
+            double x = w.getBody(2)->getX();
+            squaredError += (x - reference) * (x - reference);
+            if (t < M_PI / wd && x > peak) { peak = x; peakTime = t; }
+        }
+        const double tPeak = std::atan(wd / decay) / wd;
+        const double exactPeak = 0.6 * std::exp(-decay * tPeak) * std::sin(wd * tPeak) / wd;
+        EXPECT_NEAR(peak, exactPeak, 0.05 * exactPeak);
+        EXPECT_NEAR(peakTime, tPeak, 1.0 / rate);
+        EXPECT_LT(std::sqrt(squaredError / (2 * rate)), 0.003);
+    }
+}
+
+TEST_F(SpringJointTest, SustainedLoadReachesHookeEquilibriumWithLimitedBias) {
+    world.setTimeStep(1.f / 30);
+    world.setGravity(0, 24.f);
+    auto anchor = createOptions(0, 0);
+    anchor["type"] = static_cast<int>(ObjectType::FIXED_OBJECT);
+    anchor["radius"] = 0.02f;
+    auto load = createOptions(0, 1);
+    load["canSleep"] = false;
+    load["linearDamping"] = 0.f;
+    load["radius"] = 0.02f;
+    world.createBody(1, anchor);
+    world.createBody(2, load);
+    world.createSpringJoint(1, 1, 2, 0, 0, 0, 0, 1, 1.5f, 0.08f);
+    for (int n = 0; n < 600; ++n) world.step();
+    EXPECT_NEAR(world.getBody(2)->getY() - 1.f, 24.0 / (9.0 * M_PI * M_PI), 0.001);
+}
+
+TEST_F(SpringJointTest, UndampedUnequalPairCannotAcquireEnergyOnRelease) {
+    constexpr double massA = 25, massB = 1, hz = 5;
+    const double stiffness = massA * massB / (massA + massB) * std::pow(2 * M_PI * hz, 2);
+    for (float stretch : {0.f, 0.05f}) {
+        World w;
+        w.setGravity(0, 0);
+        w.setTimeStep(1.f / 60);
+        for (int i : {0, 1}) {
+            auto o = createOptions(i ? 1.f + stretch : 0.f, 0, i ? massB : massA);
+            o["radius"] = 0.02f;
+            o["vx"] = i ? 0.6f : -0.024f;
+            o["linearDamping"] = 0.f;
+            o["canSleep"] = false;
+            w.createBody(i + 1, o);
+        }
+        w.createSpringJoint(1, 1, 2, 0, 0, 0, 0, 1, hz, 0);
+        const auto energy = [&]() {
+            const Body *a = w.getBody(1), *b = w.getBody(2);
+            return 0.5 * (massA * std::pow(a->getVelocityX(), 2) + massB * std::pow(b->getVelocityX(), 2)
+                + stiffness * std::pow(b->getX() - a->getX() - 1.f, 2));
+        };
+        double previous = energy();
+        const double tolerance = 3e-5 * previous;
+        for (int i = 0; i < 600; ++i) {
+            w.step();
+            const double next = energy();
+            ASSERT_LE(next, previous + tolerance) << "frame " << i << ", initial stretch " << stretch;
+            previous = next;
+        }
+    }
+}

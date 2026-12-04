@@ -6,7 +6,7 @@
 **A Per-Constraint Energy Audit for Velocity-Level Impulse Solvers**
 
 ## Abstract
-Velocity-level sequential-impulse solvers gain energy from two analytic leaks: restitution and joint bias see the post-force velocity, and Baumgarte displacement does potential-energy work without a matching kinetic-energy tax. Kinematic Restitution Balancing (KRB) is a per-constraint `preSolve` audit of those leaks: Component A subtracts the force increment from the impact velocity, and Component B adjusts launch or bias speed for the expected correction $\Delta h$. A compile-time on/off ablation in Gearbox2D keeps a single elastic floor bounce at $E/E_0 \approx 1$ over $600\,\mathrm{s}$ (KRB off finishes at $6.53$) and holds a high-rate enclosure in-box; a Newton's cradle remains a bounded offset, not an invariant. The method adds no solver passes.
+Velocity-level sequential-impulse solvers gain energy from two analytic leaks: restitution and joint bias see the post-force velocity, and Baumgarte displacement does potential-energy work without a matching kinetic-energy tax. Kinematic Restitution Balancing (KRB) is a per-constraint `preSolve` audit of those leaks: Component A subtracts the force increment from the impact velocity, and Component B adjusts launch or bias speed for the expected correction $\Delta h$. A compile-time on/off ablation in Gearbox2D keeps a single elastic floor bounce at $E/E_0 \approx 1$ over $600\,\mathrm{s}$ (KRB off finishes at $6.53$). With KRB enabled, the ball in the high-rate enclosure also stays inside for the full run. The method adds no solver passes.
 
 ---
 
@@ -158,16 +158,16 @@ float lambda = -mass * (relative_vn + bias);
 ---
 
 ## 6. Results
-Four datasets: A–B $600\,\mathrm{s}$ energy; C KRB-on $8\,\mathrm{h}$ ($t = 28800\,\mathrm{s}$); D native `world.step()` wall-time. Figure 1 is a compile-time ablation of the Gearbox2D sequential-impulse solver: the default binary (KRB on) versus the same sources built with `-DGEARBOX_DISABLE_KRB`. Figure 2 places that KRB-on build next to unmodified Box2D-WASM, p2.js, and Matter.js. Dataset C traces are in `data/dataset-c/`; Dataset D in `data/timing/`. We do not report a patched-Box2D result. An earlier Box2D v3 port used an older revision of the method; those energy-gain and CPU-overhead numbers are withdrawn.
+Four datasets: A–B $600\,\mathrm{s}$ energy; C KRB-on $8\,\mathrm{h}$ ($t = 28800\,\mathrm{s}$); D native `world.step()` wall-time. Figure 1 is a compile-time ablation of the Gearbox2D sequential-impulse solver: the default binary (KRB on) versus the same sources built with `-DGEARBOX_DISABLE_KRB`. Figure 2 places that KRB-on build next to unmodified Box2D-WASM, p2.js, and Matter.js. Dataset C traces are in `data/dataset-c/`; Dataset D in `data/timing/`.
 
-Energy results use $dt = 1/60$, $e = 1$, zero friction and damping, sleep off. Datasets A and C use stock `World()` plus `constants.h`: `velocity_iterations=8`, `position_iterations=3`, $\beta = 0.2$, `MAX_POSITION_CORRECTION=0.2`, slop $0.016$, restitution threshold $0.01`. Dataset B Gearbox2D rows are a native offline recapture (`logEnergy --format b`, translational $E/E_0$); Box2D-WASM, p2.js, and Matter.js remain unmodified whole-engine WASM traces. The ablation switch is full KRB on/off. Mechanical energy is $E = E_k + E_p$ (Datasets A and C include rotational KE; Dataset B is translational only); the reported ratio is $E/E_0$. Instantaneous samples alias the bounce; $60\,\mathrm{s}$ windowed means are the drift signal; the enclosure series uses $600\,\mathrm{s}$ windows of the $8\,\mathrm{h}$ trace.
+Energy results use $dt = 1/60$, $e = 1$, zero friction and damping, sleep off. Datasets A and C use stock `World()` plus `constants.h`: `velocity_iterations=8`, `position_iterations=3`, $\beta = 0.2$, `MAX_POSITION_CORRECTION=0.2`, slop $0.016$, restitution threshold $0.01`. Dataset B uses the native Gearbox2D logger (`logEnergy --format b`) and browser runs of Box2D-WASM, p2.js, and Matter.js. The ablation switch is full KRB on/off. Mechanical energy is $E = E_k + E_p$ (Datasets A and C include rotational KE; Dataset B is translational only); the reported ratio is $E/E_0$. Instantaneous samples alias the bounce; $60\,\mathrm{s}$ windowed means are the drift signal; the enclosure series uses $600\,\mathrm{s}$ windows of the $8\,\mathrm{h}$ trace.
 
 | Set | Scene | Horizon | Surface | Outcome / metric |
 | :--- | :--- | :--- | :--- | :--- |
 | A | all | $600\,\mathrm{s}$ | native `log-energy` | Table A |
 | B | floor, cradle | $600\,\mathrm{s}$ | offline Gearbox + WASM others | Table B |
 | C | enclosure | $8\,\mathrm{h}$ | native `log-energy` | in box; 600 s win. $1.006 \to 0.976$ |
-| C | cradle | $8\,\mathrm{h}$ | native `log-energy` | $E/E_0 \in [1.031, 1.074]$; mean $1.052$ |
+| C | cradle | $8\,\mathrm{h}$ | native `log-energy` | from 360 s, $E/E_0 \in [1.031, 1.074]$, mean $1.052$ |
 | D | cradle + stack | timed steps | native `g++` | Table D |
 
 ### 6.1 Ablation (Dataset A)
@@ -175,7 +175,7 @@ Traces and the logger are in `data/*-{krb,nokrb}.csv` and `log-energy.cpp`.
 
 ![Figure 1. KRB on/off energy ablation.](figures/fig-energy-ablation.png)
 
-**Figure 1.** Mechanical energy ratio over $600\,\mathrm{s}$. (a) Single elastic floor contact. (b) High-rate enclosure; KRB on is a 60 s windowed mean, KRB off is raw 1 Hz samples terminating at tunneling ($t = 2.7\,\mathrm{s}$). (c) Newton's cradle (coupled contacts and joints). Vector original: `figures/fig-energy-ablation.pdf`.
+**Figure 1.** Mechanical energy ratio over $600\,\mathrm{s}$. (a) Single elastic floor contact. (b) High-rate enclosure; KRB on is a 60 s windowed mean, KRB off is raw 1 Hz samples terminating at tunneling ($t = 2.7\,\mathrm{s}$). (c) Newton's cradle. Gearbox2D uses the same suspended-chain impact rule in both runs. It can set the far-end launch kinetic energy from a donor peak recorded after the force kick and joint warm start, before the step is complete. Vector original: `figures/fig-energy-ablation.pdf`.
 
 | Scene | KRB | $E/E_0$ at $600\,\mathrm{s}$ | Windowed mean | Outcome |
 | :--- | :--- | ---: | :--- | :--- |
@@ -183,19 +183,19 @@ Traces and the logger are in `data/*-{krb,nokrb}.csv` and `log-energy.cpp`.
 | Floor bounce | off | $6.53$ | climbing | runaway |
 | High-pressure circle | on | — | $1.00$ | stayed in box |
 | High-pressure circle | off | — | — | escaped, step $161$ |
-| Newton's cradle | on | $1.05$ | $1.05$ after $t=300$ | bounded offset |
-| Newton's cradle | off | $1.79$ | climbing | secular gain |
+| Newton's cradle | on | $1.05$ | $1.05$ after $t=300$ | plateau over 600 s |
+| Newton's cradle | off | $1.78$ | climbing | 78% above release energy at 600 s |
 
 Contact-only scenes match §1. With KRB, the floor bounce stays at $E/E_0 = 1.000 \pm 0.001$ in every 60 s window and never exceeds its start height. Without KRB the same drop gains about $0.55\,E_0$ per minute and finishes at $E/E_0 = 6.53$, with the apex 50 length units above the release. The high-pressure enclosure is the same leak at a higher impact rate: KRB window means stay at $1.00$ for the full run; without KRB the body leaves the box after $2.7\,\mathrm{s}$ at $E/E_0 \approx 10$. Instantaneous 1 Hz samples of the on-curve swing between $0.67$ and $1.33$ because they alias the bounce; the windowed mean is the drift signal.
 
-The cradle is better with KRB but is not an invariant (Section 7). Without KRB, $E/E_0$ climbs from $1.00$ to $1.79$ and outer-ball peak height from $1.35$ to $2.43$. With KRB, energy sits slightly low ($\sim 0.96$) for four minutes, steps to $\sim 1.05$ around $t = 240$–$360\,\mathrm{s}$, then plateaus (windowed mean $1.05$ after $t=300$). That is a bounded offset, not the linear SI ramp.
+The cradle is better with KRB but is not an invariant (Section 7). Without KRB, $E/E_0$ climbs from $1.00$ to $1.78$ and outer-ball peak height from $1.35$ to $2.43$. With KRB, energy sits slightly low ($\sim 0.96$) for four minutes, steps to $\sim 1.05$ around $t = 240$–$360\,\mathrm{s}$, then plateaus (windowed mean $1.05$ after $t=300$). The mean remained on that plateau through the end of the run.
 
 ### 6.2 Stock engines (Dataset B)
-Figure 2 uses the same floor-bounce and cradle setups at 1 Hz of simulation time. Gearbox2D is the default KRB-on native recapture (`logEnergy --format b`). Box2D-WASM, p2.js, and Matter.js are unmodified website exports. Iteration counts and damping differ, so this is whole-engine context, not an in-engine KRB ablation. Traces are in `data/dataset-b-*-600s.csv`.
+Figure 2 uses the same floor-bounce and cradle setups at 1 Hz of simulation time. Gearbox2D is the default KRB-on native build (`logEnergy --format b`). Box2D-WASM, p2.js, and Matter.js are unmodified website exports. Iteration counts and damping differ, so this is whole-engine context, not an in-engine KRB ablation. Traces are in `data/dataset-b-*-600s.csv`.
 
 ![Figure 2. Four-engine energy traces.](figures/fig-energy-engines.png)
 
-**Figure 2.** Mechanical energy ratio over $600\,\mathrm{s}$. Gearbox2D is a native KRB-on recapture (translational meter); Box2D-WASM, p2.js, and Matter.js are unmodified website exports. (a) Elastic floor contact. (b) Newton's cradle. Vector original: `figures/fig-energy-engines.pdf`.
+**Figure 2.** Mechanical energy ratio over $600\,\mathrm{s}$. Gearbox2D is a native KRB-on run (translational meter); Box2D-WASM, p2.js, and Matter.js are unmodified website exports. (a) Elastic floor contact. (b) Newton's cradle. Vector original: `figures/fig-energy-engines.pdf`.
 
 | Scene | Engine | $E/E_0$ at $600\,\mathrm{s}$ | Outcome |
 | :--- | :--- | ---: | :--- |
@@ -203,7 +203,7 @@ Figure 2 uses the same floor-bounce and cradle setups at 1 Hz of simulation time
 | Floor bounce | Box2D-WASM | $6.61$ | runaway |
 | Floor bounce | p2.js | $0.376$ | slow loss |
 | Floor bounce | Matter.js | $\approx 0$ | dead by $t\approx 160\,\mathrm{s}$ |
-| Newton's cradle | Gearbox2D (KRB on) | $1.051$ | bounded offset |
+| Newton's cradle | Gearbox2D (KRB on) | $1.051$ | plateau over 600 s |
 | Newton's cradle | Box2D-WASM | $0.221$ | stepped loss |
 | Newton's cradle | p2.js | $0.320$ | slow loss |
 | Newton's cradle | Matter.js | $\approx 0$ | dead by $t\approx 40\,\mathrm{s}$ |
@@ -225,9 +225,11 @@ Paper scenes sit in timer scatter; the denser stack is about $+5\%$ mean `world.
 ---
 
 ## 7. Known Limitations
-KRB is a per-constraint audit, not a coupled one: resolving one constraint can force work on another, as when a horizontal collision lifts a pendulum rod. In the Newton's cradle that shows up as a step from $\sim 0.96$ to $\sim 1.05$ near four minutes, after which $E/E_0$ stays in $[1.031, 1.074]$ (mean $1.052$) through $8\,\mathrm{h}$. The Dataset C enclosure stays in-box; $600\,\mathrm{s}$ windowed $E/E_0$ drifts $1.006 \to 0.976$, a slow loss of about $0.030\,E_0$ rather than the KRB-off SI gain of Figure 1b.
+KRB is a per-constraint audit, not a coupled one: resolving one constraint can force work on another, as when a horizontal collision lifts a pendulum rod. The KRB-on Newton's cradle trace shows a step from $\sim 0.96$ to $\sim 1.05$ near four minutes, after which $E/E_0$ stays in $[1.031, 1.074]$ (mean $1.052$) through $8\,\mathrm{h}$. The Dataset C enclosure stays in-box; $600\,\mathrm{s}$ windowed $E/E_0$ drifts $1.006 \to 0.976$, a slow loss of about $0.030\,E_0$ rather than the KRB-off SI gain of Figure 1b.
 
-Energy results use the protocol in §6: single-pass SI/PGS, symplectic Euler, contacts and distance joints, $e = 1$, zero friction and damping, sleep off, and the stock `World()`/`constants.h` knobs. Friction, $e < 1$, other $dt$, and other iteration counts were not measured.
+Energy results use the protocol in §6: single-pass SI/PGS, symplectic Euler, contacts and distance joints, $e = 1$, zero friction and damping, sleep off, and the stock `World()`/`constants.h` knobs.
+
+In a replay on engine revision `71b66a7` at 60 Hz, an isolated bob retained 12.79% of its release energy after 600 s with either KRB setting. In the five-bob KRB-on run, the first far-end transfer raised group kinetic energy from 13.2170 to 13.4130 using a solver-stage peak recorded 38 steps earlier. In the same replay, successive five-bob transfers began raising the inherited launch budget again at 263 s. It reached 14.7399 at 375 s and held through 600 s. Figure 1c therefore measures the response of this rod, contact, and transfer system to the KRB switch. The near-release total includes offsetting errors and supplies no independent estimate of joint conservation. [Single-pendulum and transfer controls](notes/finite-step-audit.md) · [Current-revision work measurements](notes/cradle-operator-audit.md)
 
 A coupled-constraint audit, tunneling, and long ill-conditioned chains remain future work, as do other integrators, hinge joints, and a switch to XPBD or TGS. Variational integrators [9] are a different claim.
 

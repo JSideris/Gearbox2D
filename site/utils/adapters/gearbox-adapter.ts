@@ -1,5 +1,5 @@
 import gearbox from "gearbox2d";
-import { PhysicsEngineAdapter, DebugFrame, ShapeType, JointType } from "../physics-protocol";
+import { PhysicsEngineAdapter, DebugFrame, SpringOptions, ShapeType, JointType } from "../physics-protocol";
 
 export class GearboxAdapter implements PhysicsEngineAdapter {
 	private world: any = null;
@@ -27,7 +27,7 @@ export class GearboxAdapter implements PhysicsEngineAdapter {
 
 	async init(): Promise<void> {
 		if (!this.world) {
-			await this.gearboxInstance.init();
+			await this.gearboxInstance.init({ mode: "st" });
 			this.world = this.gearboxInstance.createWorld();
 		}
 		this.world.setGravity(0, 9.8);
@@ -76,6 +76,7 @@ export class GearboxAdapter implements PhysicsEngineAdapter {
 			joints.push({
 				id: joint.id,
 				type: this.mapJointType(joint.type),
+				color: joint.bodyA.color,
 				bodyAId: joint.bodyA.id,
 				bodyBId: joint.bodyB.id,
 				anchorA: this.getJointWorldPoint(joint.bodyA, joint.localAnchorA),
@@ -216,6 +217,10 @@ export class GearboxAdapter implements PhysicsEngineAdapter {
 		this.bodies.set(internalId, body);
 	}
 
+	createSpringJoint(id: number, bodyAId: number, bodyBId: number, options: SpringOptions): void {
+		this.world.createSpringJoint(this.bodies.get(bodyAId), this.bodies.get(bodyBId), { ...options, id });
+	}
+
 	createDistanceJoint(
 		id: number | string,
 		bodyAId: number | string,
@@ -272,6 +277,10 @@ export class GearboxAdapter implements PhysicsEngineAdapter {
 
 	getBodyCount(): number {
 		return this.world ? this.world.getBodyCount() : 0;
+	}
+
+	isBodySleeping(id: number | string): boolean {
+		return this.bodies.get(this.getInternalId(id)).isSleeping;
 	}
 
 	getVelocity(id: number | string): { x: number; y: number } {

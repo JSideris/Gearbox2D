@@ -67,6 +67,20 @@ TEST_F(GearJointTest, GearRatioConstraint) {
     EXPECT_NEAR(obj2->getAngularVelocity(), -2.0f * obj1->getAngularVelocity(), 0.1f);
 }
 
+TEST_F(GearJointTest, SameDirectionGearsAtRestStayAtRest) {
+    options.properties["type"] = static_cast<int>(ObjectType::FIXED_OBJECT);
+    world.createBody(1, options);
+    options.properties["type"] = static_cast<int>(ObjectType::DYNAMIC_OBJECT);
+    world.createBody(2, options);
+    world.createBody(3, options);
+    world.createHingeJoint(101, 1, 2, 0, 0, 0, 0);
+    world.createHingeJoint(102, 1, 3, 0, 0, 0, 0);
+    world.createGearJoint(200, 101, 102, -1.0f);
+    world.step();
+    EXPECT_FLOAT_EQ(world.getBody(2)->getAngularVelocity(), 0.0f);
+    EXPECT_FLOAT_EQ(world.getBody(3)->getAngularVelocity(), 0.0f);
+}
+
 TEST_F(GearJointTest, GearCleanup) {
     int idStatic = 1, id1 = 2, id2 = 3;
     int hinge1Id = 101, hinge2Id = 102, gearId = 200;

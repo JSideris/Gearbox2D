@@ -1,6 +1,9 @@
 #ifndef FIXTURE_H
 #define FIXTURE_H
 
+#include <array>
+#include <memory>
+#include <vector>
 #include "debug.h"
 #include "vec2.h"
 #include "aabb.h"
@@ -20,6 +23,8 @@ struct MassData {
 
 class Fixture {
 public:
+    using TerrainFaces = std::vector<std::array<Vec2,4>>;
+    std::unique_ptr<TerrainFaces> terrainFaces;
     int id;
     Body* body;
     World& world;
@@ -31,6 +36,7 @@ public:
 
     Fixture(World& world, int id, int worldIndex, Body* body, emscripten_val options);
     ~Fixture();
+    void setPolygonGeometry(emscripten_val options);
 
     void updateAabb(int mode);
     void updateAabb(float cosR, float sinR, int mode);
@@ -66,6 +72,9 @@ public:
     
     // BVH Support
     CollisionProperties getCollisionProperties() const;
+
+private:
+    void storeVertices(const std::vector<Vec2>& vertices);
 };
 
 #endif

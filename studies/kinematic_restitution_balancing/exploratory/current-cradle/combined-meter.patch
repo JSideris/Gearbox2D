@@ -1,0 +1,177 @@
+diff --git a/cpp/src/world/island/build.cpp b/cpp/src/world/island/build.cpp
+index 567de98..71774a9 100644
+--- a/cpp/src/world/island/build.cpp
++++ b/cpp/src/world/island/build.cpp
+@@ -1,3 +1,6 @@
++#include <cstdio>
++extern int auditStep;
++extern double auditStart, auditKicked;
+ #include "world.h"
+ #include "body.h"
+ #include "fixture.h"
+@@ -650,6 +653,17 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+     bool allDynamicAwake = contactConstraints.empty();
+     lastChainResidual = ChainResidualStats();
+ 
++    auto energy = [&](bool solver) {
++        double total = 0;
++        for (Body* b : bodiesList) {
++            if (b->getInverseMass() <= 0) continue;
++            SolverData v = solver ? solverBodies[b->worldIndex] : b->getSolverData();
++            total += b->getMass() * (0.5 * (double(v.v.x)*v.v.x + double(v.v.y)*v.v.y)
++                                     + double(getGravity().y)*(2.0-b->getY()));
++            if (v.iI > 0) total += 0.5*double(v.w)*v.w/v.iI;
++        }
++        return total;
++    };
+     // 2.1 Pre-initialize solver data for all bodies to avoid race conditions
+     // when multiple islands share a static body.
+     if (!fuseSprings) {
+@@ -659,6 +673,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+             solverBodies[i] = bodiesList[i]->getSolverData();
+         }
+     }
++    const double setup = energy(true);
+     // Only contact-chain maps consume pre-PGS velocities. Indices are dense
+     // over live bodies, including shared static endpoints.
+     std::vector<Vec2> prePgsAll(contactConstraints.empty() ? 0 : bodyCount);
+@@ -856,6 +871,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+         }
+         lastChainResidual = agg;
+         if (canFormPack) _applyWorldPendulumPackChainMap(prePgsAll);
++        const double afterMaps = energy(true);
+         // Islands already published their velocities. Only the world contact
+         // map can have changed solver data since then.
+         if (!contactConstraints.empty()) {
+@@ -881,7 +897,11 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+         }
+ 
+         // --- Global Position Integration (SIMD) ---
++        const double projected = energy(false);
+         _doIntegratePositionsSIMD(dt);
++        const double drift = energy(false);
++
++
+ 
+         // --- Position Correction Pass ---
+         // Soft springs apply their correction in velocity space. The position
+@@ -906,6 +926,9 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
+             for (auto& island : islands) _solveIslandPosition(island, dt, substepIndex);
+         }
+ 
++        const double repaired = energy(false);
++        if (auditStep <= 36000 || (auditStep > 15300*60 && auditStep <= 15800*60)) std::fprintf(stderr, "step,%d,%.15g,%.15g,%.15g,%.15g,%.15g,%.15g,%.15g,%zu\n",
++                     auditStep, auditStart, auditKicked, setup, afterMaps, projected, drift, repaired, contactConstraints.size());
+         // 4. Main-thread processing for sleeping (thread-safety for BVH)
+         if (substepIndex == velocitySubSteps - 1) {
+             for (auto& isl : islands) {
+diff --git a/cpp/src/world/island/chain-map.cpp b/cpp/src/world/island/chain-map.cpp
+index 78c9977..2a6d72c 100644
+--- a/cpp/src/world/island/chain-map.cpp
++++ b/cpp/src/world/island/chain-map.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++extern int auditStep;
+ #include "world.h"
+ #include "body.h"
+ #include "fixture.h"
+@@ -604,6 +606,16 @@ bool applyEnergyBoundedFarEndPath(
+     const bool rods = allBodiesHavePendulumRods(ordered);
+     const World& world = ordered.front()->world;
+     const float dt = world.getTimeStep() / world.getVelocitySubSteps();
++    auto kinetic = [&] {
++        double e = 0;
++        for (Body* b : ordered) {
++            auto& s = solverBodies[b->worldIndex];
++            e += 0.5*(double(s.v.x)*s.v.x + double(s.v.y)*s.v.y)/s.im;
++            if (s.iI > 0) e += 0.5*double(s.w)*s.w/s.iI;
++        }
++        return e;
++    };
++    const double before = kinetic();
+     std::vector<Vec2> velocities;
+     velocities.reserve(ordered.size());
+     for (size_t i = 0; i < ordered.size(); ++i) {
+@@ -629,6 +641,9 @@ bool applyEnergyBoundedFarEndPath(
+     for (size_t i = 0; i < ordered.size(); ++i) {
+         solverBodies[ordered[i]->worldIndex].v = velocities[i];
+     }
++    if (auditStep <= 36000 || (auditStep > 15300*60 && auditStep <= 15800*60))
++        std::fprintf(stderr, "map,%d,%zu,%d,%.15g,%.15g,0,0\n",
++                     auditStep, ordered.size(), ordered.front()->worldIndex, before, kinetic());
+     return true;
+ }
+ 
+diff --git a/cpp/src/world/island/solve.cpp b/cpp/src/world/island/solve.cpp
+index c599b08..60ff0e9 100644
+--- a/cpp/src/world/island/solve.cpp
++++ b/cpp/src/world/island/solve.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++extern int auditStep;
+ #include "world.h"
+ #include "body.h"
+ #include "hinge-joint.h"
+@@ -506,6 +508,31 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
+         }
+     }
+ 
++    // This probe runs only on centered rods and frictionless circles. Body velocities
++    // still hold the post-force state while solverBodies hold the final PGS velocities.
++    if (auditStep > 15300*60 && auditStep <= 15794*60) {
++        auto midpoint = [&](Body* b, Vec2 arm) {
++            const auto& solved = getSolverBody(b);
++            const float w = 0.5f * (b->getAngularVelocity() + solved.w);
++            return (b->getVelocity() - b->getForceVelocity() + solved.v) * 0.5f + arm.perp()*w;
++        };
++        double rods = 0, contacts = 0, change = 0;
++        for (Joint* joint : island.joints) {
++            const Vec2 impulse = joint->getReactionForce(1.f);
++            rods += impulse.dot(midpoint(joint->bodyB, Vec2(0,0)) - midpoint(joint->bodyA, Vec2(0,0)));
++        }
++        for (auto* row : island.contacts) {
++            const Vec2 impulse = row->normal * row->normalImpulse + row->tangent * row->frictionImpulse;
++            contacts += impulse.dot(midpoint(row->b, row->rB) - midpoint(row->a, row->rA));
++        }
++        for (Body* b : island.bodies) {
++            if (b->getInverseMass() <= 0) continue;
++            const auto& v = getSolverBody(b);
++            change += b->getMass() * (v.v - b->getVelocity()).dot(midpoint(b, Vec2(0,0)));
++            change += 0.5 * (double(v.w)*v.w - double(b->getAngularVelocity())*b->getAngularVelocity()) / v.iI;
++        }
++        std::fprintf(stderr, "rows,%d,%.15g,%.15g,%.15g\n", auditStep, rods, contacts, change);
++    }
+     _characterizeIslandChainResidual(island);
+     _applyIslandChainRestitution(island, prePgsV);
+     _reprojectIslandJointsAfterChainMap(island);
+diff --git a/cpp/src/world/world-step.cpp b/cpp/src/world/world-step.cpp
+index eee5ed3..2686cc4 100644
+--- a/cpp/src/world/world-step.cpp
++++ b/cpp/src/world/world-step.cpp
+@@ -1,3 +1,5 @@
++int auditStep = 0;
++double auditStart = 0, auditKicked = 0;
+ #include "world.h"
+ #include "body.h"
+ #include "fixture.h"
+@@ -157,7 +159,20 @@ void World::step() {
+     const bool centeredRound = _hasOnlyCenteredRoundFixtures();
+     // Apply position integration per substep as well
+     for (int i = 0; i < velocitySubSteps; ++i) {
++        auto physical = [&] {
++            double total = 0;
++            for (Body* b : bodiesList) {
++                if (b->getInverseMass() <= 0) continue;
++                const double x = b->getVelocityX(), y = b->getVelocityY(), w = b->getAngularVelocity();
++                total += b->getMass() * (0.5*(x*x+y*y) + double(getGravity().y)*(2.0-b->getY()));
++                if (b->getInverseInertia() > 0) total += 0.5*w*w/b->getInverseInertia();
++            }
++            return total;
++        };
++        auditStart = physical();
++        ++auditStep;
+         _doIntegrateVelocitiesSubStep(subStepDt);
++        auditKicked = physical();
+         // JS writes velocity straight into the body buffer, and impulses land
+         // during the integrate above. The broadphase reads the boxes, so they
+         // have to cover this step's travel first. The sync's containment check

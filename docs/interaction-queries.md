@@ -81,3 +81,25 @@ Opted-in sensor pairs take part in the contact graph like any other pair (narrow
 - **`POINT` fixtures are never hit by rays.** They have no area. Box and radius queries still find them.
 - **Hand-moved bodies lag one step.** Queries see the broadphase as of the last `world.step()` (above). [Navigation](navigation.md) tracking is not affected, because it reads the fixture's real pose.
 - **Use queries, not scans.** For "is anything touching X" or "who is near X", a query or a sensor's contact events cost about as much as the few candidates they return. Looping over every body costs as much as the whole world.
+
+## Persistent force zones
+
+Use a field for a constant world-space force, in newtons. The world samples each dynamic body's center at the start of every velocity substep. The boundary is inclusive, and overlapping fields add. A body with several fixtures receives the force once. An optional mask selects bodies with at least one matching fixture category. Omitting the mask includes fixtureless dynamic bodies with positive mass.
+
+```ts
+const fan = world.createForceField({
+    region: { shape: "box", minX: 0, minY: -2, maxX: 8, maxY: 2 },
+    force: { x: 12, y: 0 },
+});
+
+fan.update({
+    region: { shape: "circle", x: 4, y: 0, radius: 2 },
+    force: { x: 0, y: 6 },
+    mask: 0x02,
+});
+fan.remove();
+```
+
+Updates replace the full definition. Changes to a body's net field force wake it on the next substep. Bodies can sleep under a steady supported load. Clearing or destroying a world invalidates its field handles.
+
+For a position-dependent effect, query the region on each fixed tick and apply the game-defined force to each recipient. The **Radial Gravity** showcase uses a softened attraction with force proportional to mass, giving different masses the same acceleration at a given position. The showcase uses the default single velocity substep.

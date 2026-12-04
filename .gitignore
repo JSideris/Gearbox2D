@@ -3,6 +3,7 @@ dist/
 dist-clone/
 lib/build/
 *.wasm
+!site/public/box2d-mt/box2d.wasm
 *.wasm.map
 runBenchmarks
 
@@ -15,6 +16,7 @@ runBenchmarks
 *.dll
 *.exe
 runTests
+/runTests-st
 logEnergy
 logEnergy-nokrb
 logTiming
@@ -74,3 +76,9 @@ playwright-report/
 # Decomposer breadcrumbs
 .decomposer/
 runQueryBench
+
+# Keep working studies local. Only KRB is part of the public release.
+/studies/*
+!/studies/kinematic_restitution_balancing/
+/site/benchmarks/spring-profile/
+/cpp/tests/loaded_stack_energy_tests.cpp

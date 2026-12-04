@@ -7,10 +7,15 @@
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link
+			crossorigin="anonymous"
 			href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Orbitron:wght@400;700;900&family=Fira+Code&display=swap"
 			rel="stylesheet"
 		/>
-		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" />
+		<link
+			rel="stylesheet"
+			crossorigin="anonymous"
+			href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css"
+		/>
 		<link rel="stylesheet" href="./styles/examples-styles.css" />
 		<style>
 			.engine-tabs {
@@ -18,62 +23,45 @@
 				background: var(--bg-surface);
 				border-bottom: 1px solid var(--border);
 				padding: 0 20px;
-				gap: 15px;
+				flex-wrap: wrap;
+				column-gap: 8px;
+				row-gap: 0;
+			}
+
+			[hidden] {
+				display: none !important;
+			}
+
+			.engine-divider {
+				border-left: 1px solid var(--border);
+				margin: 8px 4px;
 			}
 
 			.engine-tab {
 				cursor: pointer;
-				font-family: "Orbitron", sans-serif;
-				font-size: 0.8rem;
+				font:
+					0.8rem "Orbitron",
+					sans-serif;
 				color: var(--text-muted);
+				background: transparent;
+				border: 0;
 				border-bottom: 2px solid transparent;
-				transition: all 0.2s;
 				text-transform: uppercase;
 				letter-spacing: 1px;
-				display: flex;
-				align-items: stretch;
-				padding: 0;
-			}
-
-			.engine-tab-text {
 				padding: 12px 10px;
-				display: flex;
-				align-items: center;
 			}
 
-			.engine-toggle-wrapper {
-				display: none;
-				padding: 12px 10px;
-				cursor: pointer;
-				transition: all 0.2s;
-				border-right: 1px solid transparent;
+			.engine-tab:disabled {
+				opacity: 0.35;
+				cursor: default;
 			}
 
-			.engine-toggle-wrapper:hover {
-				background: rgba(255, 255, 255, 0.1);
-			}
-
-			.engine-tab.active[data-engine="all"] ~ .engine-tab .engine-toggle-wrapper,
-			.engine-tab.active[data-engine="all"] .engine-toggle-wrapper {
-				display: flex;
-				align-items: center;
-				border-right: 1px solid var(--border);
-			}
-
-			.engine-toggle {
-				width: 14px;
-				height: 14px;
-				cursor: pointer;
-				accent-color: var(--accent-cyan);
-				margin: 0;
-			}
-
-			.engine-tab:hover {
+			.engine-tab:hover:enabled {
 				color: var(--text-main);
 				background: rgba(255, 255, 255, 0.05);
 			}
 
-			.engine-tab.active {
+			.engine-tab[aria-pressed="true"] {
 				color: var(--accent-cyan);
 				border-bottom-color: var(--accent-cyan);
 				background: rgba(0, 242, 255, 0.05);
@@ -306,14 +294,94 @@
 				margin-right: 8px;
 			}
 
-			.engine-tabs.krb-ablation-mode {
-				display: none;
-			}
-
 			#metrics.all-mode.krb-ablation-metrics {
 				top: auto;
 				bottom: 16px;
 				transform: translate(-50%, 0);
+			}
+			#sidebar #scenarios-list li.example {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 6px;
+			}
+			.scenario-help {
+				display: none;
+				flex: none;
+				width: 28px;
+				height: 28px;
+				padding: 0;
+				color: var(--accent-cyan);
+				background: transparent;
+				border: 1px solid currentColor;
+				border-radius: 50%;
+				cursor: help;
+			}
+			.selected .scenario-help {
+				display: inline-block;
+			}
+			#scenario-tooltip {
+				position: fixed;
+				z-index: 1100;
+				max-width: min(290px, calc(100vw - 24px));
+				box-sizing: border-box;
+				padding: 12px 14px;
+				background: #152332;
+				color: #edf5fc;
+				border: 1px solid #526878;
+				border-radius: 6px;
+				font: 0.85rem/1.5 system-ui;
+			}
+			#content.precision #metrics {
+				position: relative;
+				inset: auto;
+				transform: none;
+				width: auto;
+				margin: 0;
+				padding: 6px 20px;
+				box-shadow: none;
+			}
+			#content.precision #metrics > :is(#fps, #memory, #bodies, #avg-step-time, #engine-name) {
+				display: none !important;
+			}
+			#content.precision #metric-chart-container {
+				height: clamp(70px, 16vh, 150px);
+				margin: 0;
+				padding: 0;
+			}
+			#content.precision #canvas-container {
+				min-height: 185px;
+			}
+			#content.precision #canvas-container:is(.layout-3, .layout-4) {
+				min-height: 420px;
+			}
+			#content.precision {
+				overflow-y: auto;
+			}
+			@media (max-width: 700px) {
+				#content.precision #canvas-container {
+					flex: none;
+					height: 215px;
+				}
+				#content.precision #canvas-container.layout-2 {
+					height: 430px;
+					grid-template-columns: 1fr;
+					grid-template-rows: repeat(2, 1fr);
+				}
+				#content.precision #canvas-container:is(.layout-3, .layout-4) {
+					height: auto;
+					grid-template-columns: 1fr;
+					grid-auto-rows: 215px;
+					grid-template-rows: none;
+				}
+				#content.precision .empty-slot {
+					display: none;
+				}
+				#content.precision #metrics {
+					flex: none;
+					width: 100%;
+					box-sizing: border-box;
+				}
 			}
 		</style>
 	</head>
@@ -334,6 +402,7 @@
 			</ul>
 		</div>
 
+		<div id="scenario-tooltip" role="tooltip" hidden></div>
 		<div id="main">
 			<div id="main-header">
 				<div class="header-left">
@@ -344,27 +413,18 @@
 					<h1 id="scenario-name">Loading benchmark...</h1>
 				</div>
 				<div class="header-right">
-					<label class="capture-control" title="Simulation seconds to log on the chart">
+					<label class="capture-control" data-local hidden title="Simulation seconds to log on the chart">
 						<span>Capture</span>
 						<select id="capture-seconds">
 							<option value="60">60 s</option>
-							<option value="600">600 s</option>
+							<option value="600" selected>600 s</option>
 						</select>
 					</label>
-					<label class="capture-control" title="Advance 10 simulation steps per frame">
+					<label class="capture-control" data-local hidden title="Advance 10 simulation steps per frame">
 						<input type="checkbox" id="fast-forward" />
 						<span>Fast-forward</span>
 					</label>
-					<label
-						class="capture-control"
-						id="krb-ablation-control"
-						title="Local: hide other engines and compare Gearbox2D with KRB on vs off"
-						style="display: none"
-					>
-						<input type="checkbox" id="krb-ablation" />
-						<span>KRB on / off</span>
-					</label>
-					<button id="export-button" title="Download logged series as CSV" disabled>
+					<button id="export-button" data-local hidden title="Download logged series as CSV" disabled>
 						<i class="fas fa-download"></i>
 						<span class="button-text">Export</span>
 					</button>
@@ -376,37 +436,59 @@
 			</div>
 
 			<div id="content">
-				<div class="engine-tabs">
-					<div class="engine-tab active" data-engine="all">
-						<span class="engine-tab-text">All Engines</span>
-					</div>
-					<div class="engine-tab" data-engine="compare" id="compare-tab" style="display: none">
-						<span class="engine-tab-text">Compare Builds</span>
-					</div>
-					<div class="engine-tab" data-engine="gearbox2d">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="gearbox2d" />
-						</label>
-						<span class="engine-tab-text">Gearbox2D</span>
-					</div>
-					<div class="engine-tab" data-engine="matterjs">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="matterjs" />
-						</label>
-						<span class="engine-tab-text">Matter.js</span>
-					</div>
-					<div class="engine-tab" data-engine="p2js">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="p2js" />
-						</label>
-						<span class="engine-tab-text">P2.js</span>
-					</div>
-					<div class="engine-tab" data-engine="box2dwasm">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="box2dwasm" />
-						</label>
-						<span class="engine-tab-text">Box2D-WASM</span>
-					</div>
+				<div class="engine-tabs" role="group" aria-label="Benchmark engines and comparisons">
+					<button
+						class="engine-tab"
+						data-engine="gearbox2d"
+						aria-pressed="true"
+						title="Toggle Gearbox2D. Ctrl+click to select only this engine."
+					>
+						Gearbox2D
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="matterjs"
+						aria-pressed="true"
+						title="Toggle Matter.js. Ctrl+click to select only this engine."
+					>
+						Matter.js
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="p2js"
+						aria-pressed="true"
+						title="Toggle P2.js. Ctrl+click to select only this engine."
+					>
+						P2.js
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="box2dwasm"
+						aria-pressed="true"
+						title="Toggle Box2D-WASM. Ctrl+click to select only this engine."
+					>
+						Box2D-WASM
+					</button>
+					<span class="engine-divider" aria-hidden="true"></span>
+					<button
+						class="engine-tab"
+						data-mode="threads"
+						aria-pressed="false"
+						title="Compare Gearbox2D with multithreading on and off"
+						hidden
+					>
+						MT vs ST
+					</button>
+					<button
+						class="engine-tab"
+						data-mode="krb"
+						aria-pressed="false"
+						title="Compare Gearbox2D with Kinematic Restitution Balancing on and off"
+						hidden
+					>
+						KRB
+					</button>
+					<button class="engine-tab" data-mode="compare" aria-pressed="false" hidden>Compare Builds</button>
 				</div>
 
 				<div id="canvas-container">
@@ -432,10 +514,11 @@
 							<span class="legend-color" style="color: #fbbf24; background: #fbbf24"></span>Gearbox2D (KRB
 							off)
 						</div>
-						<div class="legend-item" id="legend-st" style="display: none">
-							<span class="legend-color" style="color: #38bdf8; background: #38bdf8"></span>Gearbox2D (single-threaded)
+						<div class="legend-item" id="legend-gearbox2d-st" style="display: none">
+							<span class="legend-color" style="color: #38bdf8; background: #38bdf8"></span>Gearbox2D
+							(single-threaded)
 						</div>
-						<div class="legend-item" id="legend-clone" style="display: none">
+						<div class="legend-item" id="legend-gearbox2d-clone" style="display: none">
 							<span class="legend-color" style="color: #8fbc8f; background: #8fbc8f"></span>Gearbox2D
 							(Clone)
 						</div>
@@ -446,7 +529,8 @@
 							<span class="legend-color" style="color: #a855f7; background: #a855f7"></span>P2.js
 						</div>
 						<div class="legend-item" id="legend-box2dwasm">
-							<span class="legend-color" style="color: #60a5fa; background: #60a5fa"></span>Box2D-WASM
+							<span class="legend-color" style="color: #60a5fa; background: #60a5fa"></span
+							><span id="legend-box2d-text">Box2D-WASM</span>
 						</div>
 					</div>
 				</div>
@@ -466,21 +550,32 @@
 		</div>
 
 		<!-- Engine Libraries -->
-		<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
-		<script src="https://cdnjs.cloudflare.com/ajax/libs/p2.js/0.7.1/p2.min.js"></script>
 		<script
+			crossorigin="anonymous"
+			src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"
+		></script>
+		<script crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/p2.js/0.7.1/p2.min.js"></script>
+		<script
+			crossorigin="anonymous"
 			src="https://cdn.jsdelivr.net/npm/box2d-wasm@7.0.0/dist/umd/entry.js"
 			data-box2d-dir="https://cdn.jsdelivr.net/npm/box2d-wasm@7.0.0/dist/umd"
 		></script>
-		<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+		<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 		<script type="module">
 			import gearbox, { Gearbox } from "gearbox2d";
 			import { GearboxAdapter } from "./utils/adapters/gearbox-adapter.ts";
+			import { ThreadedBox2DAdapter } from "./utils/adapters/competitors/box2d-mt-adapter.ts";
+			import { ensureBenchmarkThreads } from "./utils/benchmark-threads.ts";
 			import { MatterAdapter, P2Adapter, Box2DAdapter } from "./utils/adapters/competitor-adapters.ts";
 			import { ProtocolRenderer } from "./utils/protocol-renderer.ts";
 			import { scenarios } from "./benchmarks/scenarios.ts";
 
+			import { drawPrecisionStage } from "./benchmarks/precision-stage.ts";
+
+			const isStage = () => currentScenarioKey === "precision-stage";
+			const duration = () => (isStage() ? 2 : (scenarios[currentScenarioKey].captureDuration ?? captureSeconds));
+			const sampleEvery = () => (isStage() ? 1 : (scenarios[currentScenarioKey].sampleInterval ?? SAMPLE_EVERY));
 			const canvasContainer = document.getElementById("canvas-container");
 			const metricsContainer = document.getElementById("metrics");
 			const scenarioNameH1 = document.getElementById("scenario-name");
@@ -492,9 +587,9 @@
 			const exportButton = document.getElementById("export-button");
 			const captureSelect = document.getElementById("capture-seconds");
 			const fastForwardToggle = document.getElementById("fast-forward");
-			const krbAblationControl = document.getElementById("krb-ablation-control");
-			const krbAblationToggle = document.getElementById("krb-ablation");
-			const engineTabs = document.querySelector(".engine-tabs");
+			const engineButtons = [...document.querySelectorAll("button[data-engine]")];
+			const modeButtons = Array.from(document.querySelectorAll("button[data-mode]"));
+			const engineOrder = engineButtons.map((button) => button.dataset.engine);
 			const engineNameEl = document.getElementById("engine-name");
 			const engineLegend = document.getElementById("engine-legend");
 			const SIM_DT = 1 / 60;
@@ -526,7 +621,13 @@
 									tension: 0.1,
 									pointRadius: 0,
 								},
-								{ label: "Gearbox2D (single-threaded)", borderColor: "#38bdf8", data: [], tension: 0.1, pointRadius: 0 },
+								{
+									label: "Gearbox2D (single-threaded)",
+									borderColor: "#38bdf8",
+									data: [],
+									tension: 0.1,
+									pointRadius: 0,
+								},
 							],
 						},
 						options: {
@@ -589,7 +690,9 @@
 					}
 				}
 
-				updateLabel(label) {
+				updateLabel(label, xLabel) {
+					this.chart.options.scales.x.title.text = xLabel ?? "Simulation time (s)";
+					for (const dataset of this.chart.data.datasets) dataset.pointRadius = xLabel ? 3 : 0;
 					this.chart.options.scales.y.title.text = label;
 					this.chart.update();
 				}
@@ -601,172 +704,179 @@
 
 			const benchmarkChart = new BenchmarkChart("metric-chart");
 			let activeEngines = []; // Array of { type, adapter, renderer, canvas, state, stepTimes: [] }
-			let enabledEngines = ["gearbox2d", "matterjs", "p2js", "box2dwasm"];
+			const threadedEngines = ["gearbox2d", "box2dwasm"];
+			let ordinarySelection = [...engineOrder];
+			let enabledEngines = [...engineOrder];
+			let comparisonMode = null;
 			let isRunning = false;
 			let frameId = null;
-			let gearboxWorld = null;
-			let krbCompareEngine = null;
-			let gearboxWorldKrb = null;
-			let gearboxWorldNoKrb = null;
+			let runId = 0;
 			let gearboxClone = null;
 			let currentScenarioKey = "large-stack";
-			let captureSeconds = 60;
+			let captureSeconds = 600;
 			let fastForward = false;
-			let krbAblation = false;
 			let captureComplete = false;
+			const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+			const worlds = new Map();
 
-			function isLocalHost() {
-				return window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+			// Reuse worlds across restarts. Each MT module owns a single worker pool.
+			function getWorld(key, engine, mode) {
+				if (!worlds.has(key)) {
+					const pending = engine.init({ mode }).then(() => engine.createWorld());
+					worlds.set(key, pending);
+					pending.catch(() => worlds.delete(key));
+				}
+				return worlds.get(key);
 			}
 
-			async function ensureKrbCompareWorlds() {
-				if (krbCompareEngine) return;
-				// Separate ST module: a second MT World() in this WASM deadlocks
-				// the browser (PTHREAD_POOL_SIZE is already taken by gearboxWorld).
-				krbCompareEngine = new Gearbox();
-				await krbCompareEngine.init({ mode: "st" });
-				gearboxWorldKrb = krbCompareEngine.createWorld();
-				gearboxWorldNoKrb = krbCompareEngine.createWorld();
+			const stEngine = new Gearbox();
+			const mtEngine = new Gearbox();
+
+			function supportsMode(mode) {
+				const scenario = scenarios[currentScenarioKey];
+				if (mode === "compare") return !!gearboxClone && !scenario.compareThreads;
+				if (mode === "threads") return !!scenario.compareThreads;
+				return mode === "krb" && (scenario.tracksEnergy || scenario.compareKrb);
+			}
+
+			function syncControls() {
+				closeHelp();
+				if (!supportsMode(comparisonMode)) comparisonMode = null;
+				for (const button of engineButtons) {
+					button.hidden = !!comparisonMode;
+					button.disabled =
+						!!scenarios[currentScenarioKey].compareThreads &&
+						!threadedEngines.includes(button.dataset.engine);
+					button.setAttribute("aria-pressed", enabledEngines.includes(button.dataset.engine));
+				}
+				document.querySelector(".engine-divider").hidden =
+					!!comparisonMode || !modeButtons.some((button) => supportsMode(button.dataset.mode));
+				for (const button of modeButtons) {
+					const mode = button.dataset.mode;
+					button.hidden = !supportsMode(mode) || (!!comparisonMode && comparisonMode !== mode);
+					button.setAttribute("aria-pressed", comparisonMode === mode);
+				}
 			}
 
 			function updateURL(replace = false) {
-				const activeTab = document.querySelector(".engine-tab.active");
-				const engine = activeTab ? activeTab.dataset.engine : "all";
-				const params = new URLSearchParams(window.location.search);
+				const params = new URLSearchParams(location.search);
+				params.delete("boxSteps");
 				params.set("scenario", currentScenarioKey);
-				params.set("engine", engine);
-				params.set("capture", String(captureSeconds));
-				if (fastForward) {
-					params.set("ff", "1");
-				} else {
-					params.delete("ff");
+				params.set("engine", comparisonMode === "compare" ? "compare" : "all");
+				params.set("enabled", enabledEngines.join(","));
+				for (const [key, value] of [
+					["krb", comparisonMode === "krb" && "1"],
+					["threads", comparisonMode === "threads" && "1"],
+					["capture", local && String(captureSeconds)],
+					["ff", fastForward && "1"],
+				]) {
+					if (value) params.set(key, value);
+					else params.delete(key);
 				}
-				if (isLocalHost() && krbAblation) {
-					params.set("krb", "1");
-				} else {
-					params.delete("krb");
-				}
-
-				if (engine === "all") {
-					params.set("enabled", enabledEngines.join(","));
-				} else {
-					params.delete("enabled");
-				}
-
-				const newURL = `${window.location.pathname}?${params.toString()}`;
-				if (replace) {
-					window.history.replaceState(
-						{ scenario: currentScenarioKey, engine, enabled: [...enabledEngines] },
-						"",
-						newURL,
-					);
-				} else {
-					window.history.pushState(
-						{ scenario: currentScenarioKey, engine, enabled: [...enabledEngines] },
-						"",
-						newURL,
-					);
-				}
+				history[replace ? "replaceState" : "pushState"](
+					{ ...history.state, ordinarySelection },
+					"",
+					location.pathname + "?" + params,
+				);
 			}
 
 			function applyURLParams() {
-				const params = new URLSearchParams(window.location.search);
-				const scenarioParam = params.get("scenario");
-				const engineParam = params.get("engine");
-				const enabledParam = params.get("enabled");
-				const captureParam = params.get("capture");
-				const ffParam = params.get("ff");
-				const krbParam = params.get("krb");
-
-				if (scenarioParam && scenarios[scenarioParam]) {
-					currentScenarioKey = scenarioParam;
-				}
-
-				if (captureParam === "60" || captureParam === "600") {
-					captureSeconds = Number(captureParam);
-					captureSelect.value = captureParam;
-				}
-				fastForward = ffParam === "1";
+				const params = new URLSearchParams(location.search);
+				const scenario = params.get("scenario");
+				currentScenarioKey = Object.hasOwn(scenarios, scenario) ? scenario : "large-stack";
+				const engine = params.get("engine");
+				const enabled = params.get("enabled")?.split(",");
+				enabledEngines = engineOrder.includes(engine)
+					? [engine]
+					: engineOrder.filter((id) => !enabled || enabled.includes(id));
+				if (scenarios[currentScenarioKey].compareThreads) {
+					ordinarySelection = history.state?.ordinarySelection ?? [...engineOrder];
+					const selected = enabledEngines.filter((id) => threadedEngines.includes(id));
+					enabledEngines = enabledEngines.length && !selected.length ? [...threadedEngines] : selected;
+				} else ordinarySelection = [...enabledEngines];
+				comparisonMode =
+					params.get("threads") === "1"
+						? "threads"
+						: params.get("krb") === "1"
+							? "krb"
+							: engine === "compare"
+								? "compare"
+								: null;
+				captureSeconds = local && params.get("capture") === "60" ? 60 : 600;
+				captureSelect.value = String(captureSeconds);
+				fastForward = local && params.get("ff") === "1";
 				fastForwardToggle.checked = fastForward;
-				krbAblation = isLocalHost() && krbParam === "1";
-				krbAblationToggle.checked = krbAblation;
-
-				if (enabledParam) {
-					enabledEngines = enabledParam
-						.split(",")
-						.filter((e) => ["gearbox2d", "matterjs", "p2js", "box2dwasm"].includes(e));
-					// Update checkboxes
-					document.querySelectorAll(".engine-toggle").forEach((toggle) => {
-						toggle.checked = enabledEngines.includes(toggle.dataset.engine);
-					});
-				} else {
-					enabledEngines = ["gearbox2d", "matterjs", "p2js", "box2dwasm"];
-					document.querySelectorAll(".engine-toggle").forEach((toggle) => {
-						toggle.checked = true;
-					});
-				}
-
-				if (engineParam) {
-					const tabs = document.querySelectorAll(".engine-tab");
-					let found = false;
-					tabs.forEach((tab) => {
-						if (tab.dataset.engine === engineParam) {
-							tabs.forEach((t) => t.classList.remove("active"));
-							tab.classList.add("active");
-							found = true;
-						}
-					});
-					// If not found (e.g. invalid param), default to first tab (all)
-					if (!found && tabs.length > 0) {
-						tabs.forEach((t) => t.classList.remove("active"));
-						tabs[0].classList.add("active");
-					}
-				}
-
-				// Sync scenario list UI
 				document.querySelectorAll("#scenarios-list li").forEach((el) => {
-					if (el.dataset.key === currentScenarioKey) {
-						el.classList.add("selected");
-					} else {
-						el.classList.remove("selected");
+					el.classList.toggle("selected", el.dataset.key === currentScenarioKey);
+				});
+				syncControls();
+			}
+
+			const tooltip = document.getElementById("scenario-tooltip");
+			let helpOwner;
+			let pinned = false;
+			function closeHelp() {
+				tooltip.hidden = true;
+				helpOwner?.removeAttribute("aria-describedby");
+				helpOwner = null;
+				pinned = false;
+			}
+			function addHelp(li, scenario) {
+				const button = document.createElement("button");
+				button.className = "scenario-help";
+				button.textContent = "?";
+				button.setAttribute("aria-label", "About " + scenario.name);
+				const show = () => {
+					helpOwner = button;
+					button.setAttribute("aria-describedby", tooltip.id);
+					tooltip.textContent = scenario.help;
+					tooltip.hidden = false;
+					const r = button.getBoundingClientRect();
+					tooltip.style.left = Math.max(8, Math.min(r.left, innerWidth - tooltip.offsetWidth - 8)) + "px";
+					tooltip.style.top =
+						(r.bottom + 8 + tooltip.offsetHeight <= innerHeight
+							? r.bottom + 8
+							: Math.max(8, r.top - tooltip.offsetHeight - 8)) + "px";
+				};
+				button.addEventListener("pointerenter", (e) => {
+					if (e.pointerType === "mouse") show();
+				});
+				button.addEventListener("pointerleave", () => {
+					if (!pinned) closeHelp();
+				});
+				button.addEventListener("focus", show);
+				button.addEventListener("blur", closeHelp);
+				button.addEventListener("click", (e) => {
+					e.stopPropagation();
+					if (pinned) closeHelp();
+					else {
+						show();
+						pinned = true;
 					}
 				});
+				li.appendChild(button);
 			}
+			document.addEventListener("pointerdown", (e) => {
+				if (helpOwner && e.target !== helpOwner) closeHelp();
+			});
+			document.addEventListener("keydown", (e) => {
+				if (e.key === "Escape") closeHelp();
+			});
+			window.addEventListener("resize", closeHelp);
+			document.addEventListener("scroll", closeHelp, true);
 
-			// Initialize Gearbox once
-			async function initGearbox() {
-				try {
-					await gearbox.init();
-					gearboxWorld = gearbox.createWorld();
-					console.log("Gearbox2D initialized globally");
-
-					if (isLocalHost()) {
-						krbAblationControl.style.display = "flex";
-						try {
-							const mod = await import("gearbox2d-clone");
-							gearboxClone = mod.default;
-							if (gearboxClone !== gearbox) {
-								document.getElementById("compare-tab").style.display = "flex";
-							}
-						} catch (e) {
-							console.log("Clone not found or failed to load");
-						}
-					}
-
-					startBenchmark();
-				} catch (e) {
-					console.error("Failed to initialize Gearbox2D:", e);
-				}
-			}
+			const unlistedScenarios = new Set(["pile-sleep", "arcade-ball-return", "circle-pile"]);
 
 			function populateScenarios() {
 				scenariosList.innerHTML = "";
 				Object.keys(scenarios).forEach((key) => {
+					if (unlistedScenarios.has(key)) return;
 					const scenario = scenarios[key];
 					const li = document.createElement("li");
 					li.className = "example" + (key === currentScenarioKey ? " selected" : "");
 					li.textContent = scenario.name;
 					li.dataset.key = key;
+					if (scenario.help) addHelp(li, scenario);
 					li.addEventListener("click", () => {
 						const isNew = currentScenarioKey !== key;
 						if (isNew) {
@@ -774,7 +884,15 @@
 								.querySelectorAll("#scenarios-list li")
 								.forEach((el) => el.classList.remove("selected"));
 							li.classList.add("selected");
+							if (scenario.compareThreads) {
+								if (!scenarios[currentScenarioKey].compareThreads)
+									ordinarySelection = [...enabledEngines];
+								enabledEngines = [...threadedEngines];
+							} else if (scenarios[currentScenarioKey].compareThreads) {
+								enabledEngines = [...ordinarySelection];
+							}
 							currentScenarioKey = key;
+							syncControls();
 							updateURL();
 						}
 
@@ -801,40 +919,37 @@
 					if (viewY) engine.renderer.fitVerticalRange(viewY.top, viewY.bottom);
 					const width = scenarios[currentScenarioKey]?.viewWidth;
 					if (width) engine.renderer.fitHorizontalRange(width);
+					if (isStage() && captureComplete && engine.samples.length) drawStage(engine);
 				});
 			}
 			window.addEventListener("resize", syncSize);
+			new ResizeObserver(() => {
+				if (isStage()) syncSize();
+			}).observe(canvasContainer);
 
-			window.addEventListener("popstate", (event) => {
+			window.addEventListener("popstate", () => {
 				applyURLParams();
 				benchmarkChart.clear();
 				startBenchmark();
 			});
 
-			async function createEngineInstance(engineType, alignRight = false, zoom = 1.0) {
+			function engineLabel(type) {
+				if (type === "box2dwasm" && isStage()) return "Box2D 3.1.1";
+				if (type === "box2dwasm")
+					return scenarios[currentScenarioKey].compareThreads ? "Box2D 3.1.1 (multithreaded)" : "Box2D-WASM";
+				if (type === "gearbox2d" && scenarios[currentScenarioKey].compareThreads)
+					return "Gearbox2D (multithreaded)";
+				if (type === "gearbox2d") return comparisonMode === "krb" ? "Gearbox2D (KRB on)" : "Gearbox2D";
+				return benchmarkChart.chart.data.datasets[benchmarkChart.engineMap[type]].label;
+			}
+
+			function createEngineInstance(engineType, adapter, alignRight, zoom) {
 				const wrapper = document.createElement("div");
 				wrapper.className = "engine-canvas-wrapper";
 
 				const label = document.createElement("div");
 				label.className = "engine-label" + (alignRight ? " right-aligned" : "");
-				label.textContent =
-					engineType === "gearbox2d"
-						? krbAblation
-							? "Gearbox2D · KRB on"
-							: "Gearbox2D"
-						: engineType === "gearbox2d-nokrb"
-							? "Gearbox2D · KRB off"
-							: engineType === "gearbox2d-clone"
-								? "Gearbox2D (Clone)"
-								: engineType === "matterjs"
-									? "Matter.js"
-									: engineType === "p2js"
-										? "P2.js"
-										: "Box2D-WASM";
-				if (engineType === "gearbox2d-st") label.textContent = "Gearbox2D (single-threaded)";
-				if (engineType === "gearbox2d" && scenarios[currentScenarioKey].compareThreads) {
-					label.textContent = threadModeLabel();
-				}
+				label.textContent = engineLabel(engineType);
 				wrapper.appendChild(label);
 
 				const canvas = document.createElement("canvas");
@@ -843,42 +958,6 @@
 				wrapper.appendChild(canvas);
 
 				canvasContainer.appendChild(wrapper);
-
-				let adapter;
-				switch (engineType) {
-					case "gearbox2d-st":
-						await ensureKrbCompareWorlds();
-						adapter = new GearboxAdapter(gearboxWorldKrb, krbCompareEngine);
-						break;
-					case "gearbox2d":
-						if (krbAblation && !scenarios[currentScenarioKey].compareThreads) {
-							await ensureKrbCompareWorlds();
-							adapter = new GearboxAdapter(gearboxWorldKrb, krbCompareEngine, { krb: true });
-							break;
-						}
-						if (!gearboxWorld) await gearbox.init();
-						if (!gearboxWorld) gearboxWorld = gearbox.createWorld();
-						adapter = new GearboxAdapter(gearboxWorld, gearbox, { krb: true });
-						break;
-					case "gearbox2d-nokrb":
-						await ensureKrbCompareWorlds();
-						adapter = new GearboxAdapter(gearboxWorldNoKrb, krbCompareEngine, { krb: false });
-						break;
-					case "gearbox2d-clone":
-						if (!gearboxClone.isInitialized) await gearboxClone.init();
-						const cloneWorld = gearboxClone.createWorld();
-						adapter = new GearboxAdapter(cloneWorld, gearboxClone);
-						break;
-					case "matterjs":
-						adapter = new MatterAdapter();
-						break;
-					case "p2js":
-						adapter = new P2Adapter();
-						break;
-					case "box2dwasm":
-						adapter = new Box2DAdapter();
-						break;
-				}
 
 				const renderer = new ProtocolRenderer(canvas);
 
@@ -899,164 +978,109 @@
 				};
 			}
 
-			function threadModeLabel() {
-				return gearbox.mode === "mt" ? "Gearbox2D (4 workers)" : "Gearbox2D (single-threaded · workers unavailable)";
+			async function createAdapter(type, mode) {
+				switch (type) {
+					case "gearbox2d":
+						if (scenarios[currentScenarioKey].compareThreads) {
+							try {
+								return new GearboxAdapter(await getWorld("mt", mtEngine, "mt"), mtEngine);
+							} catch (error) {
+								throw new Error("Multithreading is unavailable in this environment.", { cause: error });
+							}
+						}
+						if (mode === "krb") {
+							// Use the same ST module on both sides to isolate the KRB setting.
+							return new GearboxAdapter(await getWorld("st", stEngine, "st"), stEngine);
+						}
+						return new GearboxAdapter(await getWorld("default", gearbox, "st"), gearbox);
+					case "gearbox2d-st":
+						return new GearboxAdapter(await getWorld("st", stEngine, "st"), stEngine);
+					case "gearbox2d-nokrb":
+						return new GearboxAdapter(await getWorld("nokrb", stEngine, "st"), stEngine, { krb: false });
+					case "gearbox2d-clone":
+						return new GearboxAdapter(await getWorld("clone", gearboxClone, "st"), gearboxClone);
+					case "matterjs":
+						return new MatterAdapter();
+					case "p2js":
+						return new P2Adapter();
+					case "box2dwasm":
+						if (isStage()) return new ThreadedBox2DAdapter("st");
+						return scenarios[currentScenarioKey].compareThreads
+							? new ThreadedBox2DAdapter()
+							: new Box2DAdapter();
+				}
 			}
 
 			async function startBenchmark() {
-				const activeTab = document.querySelector(".engine-tab.active");
-				const selectedEngine = activeTab ? activeTab.dataset.engine : "all";
+				const id = ++runId;
 				const scenario = scenarios[currentScenarioKey];
-
-				scenarioNameH1.textContent = scenario.name;
-				benchmarkChart.updateLabel(scenario.metricLabel || "Metric");
-
+				const mode = comparisonMode;
+				const types = mode
+					? [
+							"gearbox2d",
+							{ threads: "gearbox2d-st", krb: "gearbox2d-nokrb", compare: "gearbox2d-clone" }[mode],
+						]
+					: enabledEngines;
+				const multiple = types.length > 1;
+				document.getElementById("content").classList.toggle("precision", isStage());
+				captureSelect.parentElement.hidden = !local || isStage() || !!scenario.captureDuration;
+				exportButton.hidden = !local && !isStage() && !scenario.csvMetric;
 				if (frameId) cancelAnimationFrame(frameId);
 				isRunning = false;
-
-				// Clear existing canvases
-				canvasContainer.innerHTML = "";
 				activeEngines = [];
-				canvasContainer.className = "";
-				engineTabs.classList.toggle("krb-ablation-mode", krbAblation || scenario.compareThreads);
-				krbAblationControl.style.display = isLocalHost() && !scenario.compareThreads ? "flex" : "none";
-				document.getElementById("legend-gearbox2d-text").textContent = krbAblation
-					? "Gearbox2D (KRB on)"
-					: "Gearbox2D";
-				benchmarkChart.chart.data.datasets[0].label = krbAblation ? "Gearbox2D (KRB on)" : "Gearbox2D";
-
-				if (scenario.compareThreads) {
-					const threaded = gearbox.mode === "mt";
-					canvasContainer.classList.toggle("all-mode", threaded);
-					if (threaded) canvasContainer.classList.add("layout-2");
-					metricsContainer.classList.toggle("all-mode", threaded);
-					metricsContainer.classList.remove("krb-ablation-metrics");
-					engineLegend.style.display = "grid";
-					engineNameEl.style.display = "none";
-					document.getElementById("legend-gearbox2d-text").textContent = threadModeLabel();
-					benchmarkChart.chart.data.datasets[0].label = threadModeLabel();
-					for (const el of engineLegend.children) {
-						el.style.display = el.id === "legend-gearbox2d" || (threaded && el.id === "legend-st") ? "flex" : "none";
-					}
-					activeEngines.push(await createEngineInstance("gearbox2d"));
-					if (threaded) activeEngines.push(await createEngineInstance("gearbox2d-st", true));
-				} else if (krbAblation) {
-					canvasContainer.classList.add("all-mode", "layout-2");
-					metricsContainer.classList.add("all-mode", "krb-ablation-metrics");
-					engineLegend.style.display = "grid";
-					engineNameEl.style.display = "none";
-					Array.from(engineLegend.children).forEach((el) => {
-						el.style.display =
-							el.id === "legend-gearbox2d" || el.id === "legend-gearbox2d-nokrb" ? "flex" : "none";
-					});
-					activeEngines.push(await createEngineInstance("gearbox2d", false, 0.6));
-					activeEngines.push(await createEngineInstance("gearbox2d-nokrb", true, 0.6));
-				} else if (selectedEngine === "all" || selectedEngine === "compare") {
-					canvasContainer.classList.add("all-mode");
-					metricsContainer.classList.add("all-mode");
-					metricsContainer.classList.remove("krb-ablation-metrics");
-					engineLegend.style.display = "grid";
-					engineNameEl.style.display = "none";
-
-					if (selectedEngine === "compare") {
-						document.getElementById("legend-clone").style.display = "flex";
-						Array.from(engineLegend.children).forEach((el) => {
-							el.style.display =
-								el.id === "legend-clone" || el.id === "legend-gearbox2d" ? "flex" : "none";
-						});
-						canvasContainer.classList.add("layout-2");
-						activeEngines.push(await createEngineInstance("gearbox2d", false, 0.6));
-						activeEngines.push(await createEngineInstance("gearbox2d-clone", true, 0.6));
-					} else {
-						Array.from(engineLegend.children).forEach((el) => {
-							el.style.display =
-								["legend-clone", "legend-gearbox2d-nokrb", "legend-st"].includes(el.id) ? "none" : "flex";
-						});
-
-						const engineConfigs = [
-							{ type: "gearbox2d", alignRight: false },
-							{ type: "matterjs", alignRight: true },
-							{ type: "p2js", alignRight: false },
-							{ type: "box2dwasm", alignRight: true },
-						];
-
-						const filteredConfigs = engineConfigs.filter((config) => enabledEngines.includes(config.type));
-
-						if (filteredConfigs.length === 1) {
-							// Switch to single engine mode
-							const engine = filteredConfigs[0].type;
-							const tab = document.querySelector(`.engine-tab[data-engine="${engine}"]`);
-							if (tab) {
-								tabs.forEach((t) => t.classList.remove("active"));
-								tab.classList.add("active");
-								updateURL();
-								return startBenchmark();
-							}
-						}
-
-						canvasContainer.classList.add(`layout-${filteredConfigs.length}`);
-
-						if (filteredConfigs.length === 3) {
-							// Special case: TL, TR, BL empty, BR
-							// TL
-							activeEngines.push(
-								await createEngineInstance(filteredConfigs[0].type, filteredConfigs[0].alignRight, 0.6),
-							);
-							// TR
-							activeEngines.push(
-								await createEngineInstance(filteredConfigs[1].type, filteredConfigs[1].alignRight, 0.6),
-							);
-							// BL Empty
+				canvasContainer.replaceChildren();
+				canvasContainer.className = multiple ? "all-mode layout-" + types.length : "";
+				metricsContainer.hidden = !types.length;
+				metricsContainer.classList.toggle("all-mode", multiple);
+				metricsContainer.classList.toggle("krb-ablation-metrics", mode === "krb");
+				engineLegend.style.display = multiple ? "grid" : "none";
+				engineNameEl.style.display = multiple ? "none" : "flex";
+				for (const el of engineLegend.children) {
+					el.style.display = types.includes(el.id.slice("legend-".length)) ? "flex" : "none";
+				}
+				benchmarkChart.chart.data.datasets[4].label = engineLabel("box2dwasm");
+				document.getElementById("legend-box2d-text").textContent = engineLabel("box2dwasm");
+				benchmarkChart.chart.data.datasets[0].label = engineLabel("gearbox2d");
+				document.getElementById("legend-gearbox2d-text").textContent = engineLabel("gearbox2d");
+				scenarioNameH1.textContent = scenario.name;
+				benchmarkChart.updateLabel(scenario.metricLabel || "Metric", scenario.xAxis?.label);
+				captureComplete = false;
+				exportButton.disabled = true;
+				document.getElementById("status-text").textContent = types.length
+					? "Initializing benchmark…"
+					: "Select an engine to run this benchmark.";
+				if (!types.length) return;
+				try {
+					if (scenario.compareThreads && !(await ensureBenchmarkThreads(() => id === runId))) return;
+					if (id !== runId) return;
+					for (const [index, type] of types.entries()) {
+						const adapter = await createAdapter(type, mode);
+						if (id !== runId) return;
+						await adapter.init();
+						if (id !== runId) return;
+						if (types.length === 3 && index === 2) {
 							const empty = document.createElement("div");
 							empty.className = "engine-canvas-wrapper empty-slot";
 							canvasContainer.appendChild(empty);
-							// BR
-							activeEngines.push(
-								await createEngineInstance(filteredConfigs[2].type, filteredConfigs[2].alignRight, 0.6),
-							);
-						} else {
-							for (const config of filteredConfigs) {
-								activeEngines.push(await createEngineInstance(config.type, config.alignRight, 0.6));
-							}
 						}
-					}
-				} else {
-					canvasContainer.classList.remove("all-mode");
-					metricsContainer.classList.remove("all-mode", "krb-ablation-metrics");
-					engineLegend.style.display = "none";
-					engineNameEl.style.display = "flex";
-					activeEngines.push(await createEngineInstance(selectedEngine, false, 1.0));
-				}
-
-				syncSize();
-
-				captureComplete = false;
-				exportButton.disabled = true;
-
-				document.getElementById("status-text").textContent =
-					`Initializing ${selectedEngine === "all" ? "comparison" : selectedEngine}...`;
-
-				try {
-					for (const engine of activeEngines) {
-						await engine.adapter.init();
+						const engine = createEngineInstance(
+							type,
+							adapter,
+							index % 2 === 1 || (types.length === 3 && index === 2),
+							multiple ? 0.6 : 1,
+						);
+						activeEngines.push(engine);
 						engine.adapter.clear();
-						engine.simSteps = 0;
-						engine.samples = [];
-						engine.escaped = false;
-						engine.escapedAt = null;
-						engine.logging = true;
-						engine.state = {};
-						if (scenario) {
-							scenario.setup(engine.adapter);
-						}
+						scenario.setup(engine.adapter, engine.state);
 
 						const metricValue = scenario.getMetric(engine.adapter, engine.state);
-						if (metricValue !== null) {
+						if (metricValue != null) {
 							benchmarkChart.addPoint(engine.type, 0, metricValue);
-							engine.samples.push({ t: 0, y: metricValue });
+							engine.samples.push(makeSample(engine, 0, metricValue));
 						}
 					}
 
+					syncSize();
 					benchmarkChart.render();
 					isRunning = true;
 					fpsLastTime = performance.now();
@@ -1065,8 +1089,10 @@
 
 					loop();
 					document.getElementById("status-text").textContent =
-						`Running ${currentScenarioKey} · 0 / ${captureSeconds}s sim`;
+						`Running ${currentScenarioKey} · 0 / ${duration()}s sim`;
 				} catch (e) {
+					if (id !== runId) return;
+					metricsContainer.hidden = true;
 					console.error(e);
 					document.getElementById("status-text").textContent = `Error: ${e.message}`;
 				}
@@ -1076,11 +1102,21 @@
 			let frames = 0;
 
 			function captureSteps() {
-				return Math.round(captureSeconds / SIM_DT);
+				return Math.round(duration() / SIM_DT);
+			}
+
+			function makeSample(engine, t, y) {
+				if (isStage()) return { t, y, expected: engine.state.expectedX, measured: engine.state.measuredX };
+				const scenario = scenarios[currentScenarioKey];
+				const extra = scenario.csvExtras && Object.values(scenario.csvExtras).map((read) => read(engine.state));
+				return { t, y, x: scenario.xAxis?.value(engine.state) ?? t, extra };
 			}
 
 			function recordSample(engine, scenario) {
+				engine.state.step = engine.simSteps;
+				engine.state.time = engine.simSteps * SIM_DT;
 				const metricValue = scenario.getMetric(engine.adapter, engine.state);
+				if (metricValue === undefined) return;
 				if (metricValue === null) {
 					engine.escaped = true;
 					engine.escapedAt = engine.simSteps * SIM_DT;
@@ -1088,14 +1124,15 @@
 					return;
 				}
 				const t = engine.simSteps * SIM_DT;
-				benchmarkChart.addPoint(engine.type, t, metricValue);
-				engine.samples.push({ t, y: metricValue });
+				const sample = makeSample(engine, t, metricValue);
+				benchmarkChart.addPoint(engine.type, sample.x ?? t, metricValue);
+				engine.samples.push(sample);
 			}
 
 			function updateEngineHud(engine, avgStepMicros) {
-				if (activeEngines.length === 1 || engine.type === "gearbox2d") {
+				if (engine === activeEngines[0]) {
 					document.getElementById("engine-name").querySelector("span").textContent =
-						`Engine: ${engine.type.toUpperCase()}`;
+						`Engine: ${engineLabel(engine.type)}`;
 					document.getElementById("avg-step-time").querySelector("span").textContent =
 						`Avg Step: ${avgStepMicros.toFixed(0)} μs`;
 					document.getElementById("bodies").querySelector("span").textContent =
@@ -1115,6 +1152,11 @@
 				}
 			}
 
+			function drawStage(engine) {
+				const xs = [1, 2, 3].map((id) => engine.adapter.getPosition(id).x);
+				drawPrecisionStage(engine.canvas, xs, engine.simSteps * SIM_DT, engine.samples.at(-1).y);
+			}
+
 			function loop() {
 				if (!isRunning) return;
 
@@ -1128,12 +1170,19 @@
 				for (const engine of activeEngines) {
 					const startTime = performance.now();
 					let stepped = 0;
+					let physicsMs = 0;
 					for (let s = 0; s < stepsThisFrame; s++) {
-						const stepStart = scenario.compareThreads ? performance.now() : 0;
+						if (isStage() && !engine.logging) break;
+						const stepStart = scenario.stepTiming || scenario.afterStep ? performance.now() : 0;
 						engine.adapter.step(SIM_DT);
-						if (scenario.compareThreads) engine.sampleStepMs += performance.now() - stepStart;
+						if (stepStart) {
+							const elapsed = performance.now() - stepStart;
+							if (scenario.stepTiming) engine.sampleStepMs += elapsed;
+							physicsMs += elapsed;
+						}
 						engine.simSteps++;
-						if (scenario.compareThreads && engine.simSteps % SAMPLE_EVERY === 0) {
+						if (engine.logging) scenario.afterStep?.(engine.adapter, engine.state, engine.simSteps);
+						if (scenario.stepTiming && engine.simSteps % SAMPLE_EVERY === 0) {
 							engine.state.avgStepTime = engine.sampleStepMs / SAMPLE_EVERY;
 							engine.sampleStepMs = 0;
 						}
@@ -1144,7 +1193,7 @@
 								recordSample(engine, scenario);
 								engine.logging = false;
 								addedPoint = true;
-							} else if (engine.simSteps % SAMPLE_EVERY === 0) {
+							} else if (engine.simSteps % sampleEvery() === 0) {
 								recordSample(engine, scenario);
 								addedPoint = true;
 							}
@@ -1155,32 +1204,32 @@
 						}
 					}
 					const endTime = performance.now();
-					const stepTimeMicros = stepped > 0 ? ((endTime - startTime) * 1000) / stepped : 0;
+					const stepTimeMicros =
+						stepped > 0 ? ((scenario.afterStep ? physicsMs : endTime - startTime) * 1000) / stepped : 0;
 					engine.stepTimes.push(stepTimeMicros);
 					if (engine.stepTimes.length > 60) engine.stepTimes.shift();
 					const avgStepMicros = engine.stepTimes.reduce((a, b) => a + b, 0) / engine.stepTimes.length;
-					if (!scenario.compareThreads) engine.state.avgStepTime = avgStepMicros / 1000;
+					if (!scenario.stepTiming) engine.state.avgStepTime = avgStepMicros / 1000;
 
 					if (engine.logging) stillLogging = true;
 					updateEngineHud(engine, avgStepMicros);
 
-					const frame = engine.adapter.getDebugFrame();
-					engine.renderer.render(frame);
+					if (isStage()) drawStage(engine);
+					else engine.renderer.render(engine.adapter.getDebugFrame(), scenario.drawOverlay, engine.state);
 				}
 
 				if (addedPoint) {
 					benchmarkChart.render();
 				}
 
-				const loggedT = Math.min(captureSeconds, Math.max(0, ...activeEngines.map((e) => e.simSteps * SIM_DT)));
+				const loggedT = Math.min(duration(), Math.max(0, ...activeEngines.map((e) => e.simSteps * SIM_DT)));
 				if (!stillLogging && !captureComplete) {
 					captureComplete = true;
-					document.getElementById("status-text").textContent =
-						`Capture complete (${captureSeconds}s sim). Export CSV.`;
+					document.getElementById("status-text").textContent = `Capture complete (${duration()}s sim).`;
 				} else if (stillLogging) {
 					const ffNote = fastForward ? " · 10×" : "";
 					document.getElementById("status-text").textContent =
-						`Running ${currentScenarioKey} · ${loggedT.toFixed(0)} / ${captureSeconds}s sim${ffNote}`;
+						`Running ${currentScenarioKey} · ${loggedT.toFixed(0)} / ${duration()}s sim${ffNote}`;
 				}
 
 				frames++;
@@ -1190,6 +1239,15 @@
 					fpsLastTime = now;
 				}
 
+				if (isStage() && captureComplete) {
+					const scores = activeEngines.map(
+						(e) => engineLabel(e.type) + " " + e.samples.at(-1).y.toFixed(2) + " mm",
+					);
+					document.getElementById("status-text").textContent =
+						"Capture complete (2s sim). RMS error · " + scores.join("  /  ");
+					isRunning = false;
+					return;
+				}
 				frameId = requestAnimationFrame(loop);
 			}
 
@@ -1198,18 +1256,43 @@
 				if (!scenario || activeEngines.length === 0) return;
 
 				const lines = [
-					`# scenario=${currentScenarioKey} capture_s=${captureSeconds} dt=${SIM_DT} sample_every=${SAMPLE_EVERY}`,
+					`# scenario=${currentScenarioKey} capture_s=${duration()} dt=${SIM_DT} sample_every=${sampleEvery()}`,
 				];
 				for (const engine of activeEngines) {
 					if (engine.escaped) {
 						lines.push(`# engine=${engine.type} escaped_at_s=${engine.escapedAt}`);
 					}
 				}
-				lines.push(scenario.compareThreads ? "engine,t_s,avg_step_ms" : "engine,t_s,e_over_e0");
+				if (isStage()) lines.push("# substeps=1 frames=120");
+				const csvMetric = scenario.csvMetric ?? (scenario.stepTiming ? "avg_step_ms" : "e_over_e0");
+				lines.push(
+					isStage()
+						? "engine,t_s,nozzle_rms_error_mm,exact_x_m,simulated_x_m"
+						: [
+								"engine",
+								"t_s",
+								...(scenario.xAxis ? [scenario.xAxis.column] : []),
+								csvMetric,
+								...Object.keys(scenario.csvExtras ?? {}),
+							].join(","),
+				);
 				for (const engine of activeEngines) {
-					const mode = scenario.compareThreads && engine.type === "gearbox2d" ? `gearbox2d-${gearbox.mode}` : engine.type;
+					const mode =
+						scenario.compareThreads && threadedEngines.includes(engine.type)
+							? engine.type === "gearbox2d"
+								? "gearbox2d-mt"
+								: "box2d-3.1.1-mt"
+							: engine.type;
 					for (const sample of engine.samples) {
-						lines.push(`${mode},${sample.t},${sample.y}`);
+						const values = [
+							mode,
+							sample.t,
+							...(scenario.xAxis ? [sample.x] : []),
+							sample.y,
+							...(sample.extra ?? []),
+						];
+						if (isStage()) values.push(sample.expected, sample.measured);
+						lines.push(values.join(","));
 					}
 				}
 
@@ -1217,7 +1300,10 @@
 				const url = URL.createObjectURL(blob);
 				const a = document.createElement("a");
 				a.href = url;
-				a.download = `dataset-b-${currentScenarioKey}-${captureSeconds}s.csv`;
+				const prefix = scenario.csvMetric ? "" : "dataset-b-";
+				a.download = isStage()
+					? "pick-and-place-accuracy.csv"
+					: `${prefix}${currentScenarioKey}-${duration()}s.csv`;
 				a.click();
 				URL.revokeObjectURL(url);
 			}
@@ -1225,7 +1311,6 @@
 			const handleReset = () => {
 				benchmarkChart.clear();
 				startBenchmark();
-				document.getElementById("status-text").textContent = "Benchmark reset";
 			};
 
 			resetButton.addEventListener("click", handleReset);
@@ -1243,81 +1328,53 @@
 				updateURL(true);
 			});
 
-			krbAblationToggle.addEventListener("change", () => {
-				krbAblation = isLocalHost() && krbAblationToggle.checked;
-				krbAblationToggle.checked = krbAblation;
-				updateURL(true);
-				benchmarkChart.clear();
-				startBenchmark();
-			});
-
 			sidebarToggle.addEventListener("click", () => {
 				sidebar.classList.toggle("collapsed");
 			});
 
-			// Tab selection logic
-			const tabs = document.querySelectorAll(".engine-tab");
-			tabs.forEach((tab) => {
-				tab.addEventListener("click", (e) => {
-					// Ignore clicks on checkbox area
-					if (e.target.closest(".engine-toggle-wrapper")) return;
-
-					const engine = tab.dataset.engine;
-					if (krbAblation) {
-						krbAblation = false;
-						krbAblationToggle.checked = false;
-					}
-					if (tab.classList.contains("active") && !krbAblationToggle.checked) {
-						// Reset current simulation if re-clicked
-						handleReset();
-						return;
-					}
-
-					tabs.forEach((t) => t.classList.remove("active"));
-					tab.classList.add("active");
-
-					if (engine === "all") {
-						// Reset enabled engines to all
-						enabledEngines = ["gearbox2d", "matterjs", "p2js", "box2dwasm"];
-						document.querySelectorAll(".engine-toggle").forEach((toggle) => {
-							toggle.checked = true;
-						});
-					}
-
-					benchmarkChart.clear();
-					updateURL();
-					startBenchmark();
+			for (const button of engineButtons) {
+				button.addEventListener("click", (event) => {
+					const engine = button.dataset.engine;
+					enabledEngines =
+						event.ctrlKey || event.metaKey
+							? [engine]
+							: engineOrder.filter((id) =>
+									id === engine ? !enabledEngines.includes(id) : enabledEngines.includes(id),
+								);
+					changeSelection();
 				});
-			});
+			}
 
-			// Toggle selection logic
-			document.querySelectorAll(".engine-toggle").forEach((toggle) => {
-				toggle.addEventListener("change", () => {
-					const engine = toggle.dataset.engine;
-					if (toggle.checked) {
-						if (!enabledEngines.includes(engine)) {
-							enabledEngines.push(engine);
-						}
-					} else {
-						enabledEngines = enabledEngines.filter((e) => e !== engine);
-					}
-
-					// Sort enabledEngines to maintain consistent order
-					const order = ["gearbox2d", "matterjs", "p2js", "box2dwasm"];
-					enabledEngines.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-
-					// Always clear chart when engine selection changes
-					benchmarkChart.clear();
-					updateURL();
-					startBenchmark();
+			for (const button of modeButtons) {
+				button.addEventListener("click", () => {
+					comparisonMode = comparisonMode === button.dataset.mode ? null : button.dataset.mode;
+					changeSelection();
 				});
-			});
+			}
 
-			// Initial setup
-			applyURLParams();
-			populateScenarios();
-			initGearbox();
-			updateURL(true);
+			function changeSelection() {
+				syncControls();
+				updateURL();
+				handleReset();
+			}
+
+			async function initialize() {
+				if (local) {
+					document.querySelectorAll("[data-local]").forEach((el) => (el.hidden = false));
+					try {
+						const { default: clone } = await import("gearbox2d-clone");
+						if (clone !== gearbox) gearboxClone = clone;
+					} catch {
+						// The local comparison build is optional.
+					}
+				}
+				applyURLParams();
+				populateScenarios();
+				updateURL(true);
+				startBenchmark();
+			}
+
+			initialize();
 		</script>
 	</body>
 </html>

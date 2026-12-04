@@ -294,3 +294,64 @@ TEST(ContactSimdParity, PreSolveKrbOffMatchesScalar) {
 		expectPreSolveNear(scalarOut[i], capturePreSolve(simdContacts[i]), i);
 	}
 }
+
+// Four off-mode contacts with the same restitution. Closing gravity cancels
+// the small rebound in lane 0. A stronger impact, equal acceleration of both
+// bodies, and gravity pointing apart still return their raw rebound speed.
+TEST(ContactSimdParity, KrbOffDistinguishesUnresolvedReboundFromImpact) {
+	World world;
+	world.setHasKrb(false);
+	world.setGravity(0.0f, 9.8f);
+	ContactConstraint contacts[4];
+	ContactConstraint* batch[4];
+	const float closingSpeed[] = {0.16f, 1.0f, 0.16f, 0.16f};
+	const float scaleA[] = {1.0f, 1.0f, 1.0f, -1.0f};
+	const float scaleB[] = {0.0f, 0.0f, 1.0f, 0.0f};
+	const float expectedBias[] = {0.0f, -0.35f, -0.056f, -0.056f};
+	for (int i = 0; i < 4; ++i) {
+		world.createBody(2 * i + 1, makeBoxOptions(0.0f, 0.0f, 1.0f, ObjectType::DYNAMIC_OBJECT));
+		world.createBody(2 * i + 2, makeBoxOptions(0.0f, 1.0f, 1.0f, ObjectType::DYNAMIC_OBJECT));
+		Body* a = world.getBody(2 * i + 1);
+		Body* b = world.getBody(2 * i + 2);
+		a->setVelocity(Vec2(0.0f, closingSpeed[i]));
+		a->setGravityScale(scaleA[i]);
+		b->setGravityScale(scaleB[i]);
+		contacts[i] = makeContact(a, b, 0.001f, 0.35f, 0.0f, 0.0f);
+		ContactConstraint scalar = contacts[i];
+		scalar.preSolve(kDt, true, true, false);
+		EXPECT_NEAR(scalar.bias, expectedBias[i], kTol) << i;
+		batch[i] = &contacts[i];
+	}
+	ContactConstraint::preSolveSIMD(batch, kDt, true, true, false);
+	for (int i = 0; i < 4; ++i) EXPECT_NEAR(contacts[i].bias, expectedBias[i], kTol) << i;
+}
+
+TEST(ContactSimdParity, FieldDrivenImpactMatchesScalarAcrossLanes) {
+	World world;
+	configureContactWorld(world);
+	world.setGravity(0, 0);
+	ContactConstraint contacts[4];
+	ContactConstraint* batch[4];
+	ContactPreSolveSnapshot expected[4];
+	for (int lane = 0; lane < 4; ++lane) {
+		const float x = lane * 4.f;
+		world.createBody(2 * lane + 1, makeBoxOptions(x, 0, lane + 1, ObjectType::DYNAMIC_OBJECT));
+		world.createBody(2 * lane + 2, makeBoxOptions(x, 1, 0, ObjectType::FIXED_OBJECT));
+		Body* body = world.getBody(2 * lane + 1);
+		body->setVelocity(Vec2(0, 2));
+		contacts[lane] = makeContact(body, world.getBody(2 * lane + 2), .02f, 1, 0, 0);
+		batch[lane] = &contacts[lane];
+	}
+	world.createForceField({false, 0, -1, 12, 1, 0, 24});
+	world._doIntegrateVelocities();
+	for (int lane = 0; lane < 4; ++lane) {
+		auto scalar = contacts[lane];
+		EXPECT_NEAR(scalar.a->getForceVelocity().y, 24 * kDt / (lane + 1), kTol);
+		scalar.preSolve(kDt, true, true, true);
+		expected[lane] = capturePreSolve(scalar);
+	}
+	ContactConstraint::preSolveSIMD(batch, kDt, true, true, true);
+	for (int lane = 0; lane < 4; ++lane) {
+		expectPreSolveNear(expected[lane], capturePreSolve(contacts[lane]), lane);
+	}
+}
