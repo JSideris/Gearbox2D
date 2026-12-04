@@ -5,6 +5,11 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="description" content="Gearbox2D - High-Speed 2D Physics Engine" />
 		<title>Gearbox2D - High-Speed 2D Physics Engine</title>
+		<link rel="icon" href="./favicon.ico" sizes="32x32" />
+		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+		<link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192" />
+		<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+		<link rel="manifest" href="./site.webmanifest" />
 		<link rel="llms" href="./llms.txt" />
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,21 +29,6 @@
 				--text-main: #f1f5f9;
 				--text-muted: #94a3b8;
 				--shadow-glow: 0 0 20px rgba(0, 242, 255, 0.2);
-			}
-
-			.alpha-badge {
-				position: absolute;
-				top: 10px;
-				left: 10px;
-				background: #ff4444;
-				color: white;
-				padding: 4px 12px;
-				font-family: Orbitron;
-				font-size: 10px;
-				border-radius: 4px;
-				font-weight: bold;
-				letter-spacing: 1px;
-				z-index: 10;
 			}
 
 			body {
@@ -80,6 +70,21 @@
 				text-transform: uppercase;
 				letter-spacing: 2px;
 				margin-bottom: 30px;
+			}
+
+			.hero-title {
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				flex-wrap: wrap;
+				gap: 0.2em 20px;
+			}
+
+			.hero-logo {
+				height: 4.5rem;
+				width: auto;
+				flex: none;
+				filter: drop-shadow(0 0 14px rgba(0, 242, 255, 0.35));
 			}
 
 			p {
@@ -317,28 +322,30 @@
 				h1 {
 					font-size: 2.5em;
 				}
+				.hero-title {
+					gap: 0.2em 12px;
+				}
+				.hero-logo {
+					height: 2.75rem;
+				}
 				header {
 					padding: 60px 20px;
 				}
-
-				/* Move ALPHA/WIP badge up on mobile portrait to avoid overlap */
-				@media (orientation: portrait) {
-					.alpha-badge {
-						top: -30px;
-					}
-				}
 			}
 		</style>
-		<script type="module" crossorigin src="./assets/main-BBuXMSzw.js"></script>
+		<script type="module" crossorigin src="./assets/main-B2bauxjD.js"></script>
 		<link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-B5Qt9EMX.js">
-		<link rel="modulepreload" crossorigin href="./assets/engine-D7VpmS-F.js">
+		<link rel="modulepreload" crossorigin href="./assets/engine-DlkK6ENl.js">
+		<link rel="stylesheet" crossorigin href="./assets/main-DipDsCtv.css">
 	</head>
 	<body>
 		<header>
 			<canvas id="hero-canvas"></canvas>
 			<div class="container">
-				<div class="alpha-badge">ALPHA / WIP</div>
-				<h1>Gearbox2D</h1>
+				<div class="hero-title">
+					<img class="hero-logo" src="./logo-mark.svg" alt="" aria-hidden="true" />
+					<h1>Gearbox2D</h1>
+				</div>
 				<p>Web-First Physics & AI Engine powered by WebAssembly</p>
 				<div class="cta-buttons">
 					<a href="documentation.html">API Documentation</a>
@@ -384,9 +391,28 @@
 		</section>
 
 		<section id="demo" class="demo">
-			<h2>Live HUD Preview</h2>
-			<p>Real-time physics calculation at sub-millisecond speeds.</p>
-			<canvas id="gearbox2d-demo" width="600" height="400" style="border: 1px solid #000000"></canvas>
+			<h2>See Gearbox2D in motion</h2>
+			<p>Follow the cargo through the gears, across the water and back up on a jet of air.</p>
+			<div class="machine">
+				<div class="readout"><strong>THE GEARBOX</strong><span id="metrics">Starting physics…</span></div>
+				<canvas
+					id="gearbox2d-demo"
+					width="960"
+					height="540"
+					aria-label="Interactive physics machine. Drag moving parts or tap empty space to add cargo."
+				></canvas>
+				<div class="controls">
+					<button id="play" hidden>Start machine</button><button id="drop">+ Drop cargo</button>
+					<button id="reverse" aria-pressed="true">Reverse drive</button><button id="reset">Reset</button>
+				</div>
+				<div class="controls layers" role="group" aria-label="Debug graphics">
+					<label><input type="checkbox" data-layer="showJoints" checked /> Joints</label>
+					<label><input type="checkbox" data-layer="showForceVectors" /> Forces</label>
+					<label><input type="checkbox" data-layer="showImpulseVectors" /> Impulses</label>
+					<label><input type="checkbox" data-layer="showAabbs" /> AABBs</label>
+				</div>
+			</div>
+			<p>Drag a part to pull it. Tap empty space to add cargo. Try stopping the purple wheel.</p>
 			<p>
 				<a
 					href="showcase.html"

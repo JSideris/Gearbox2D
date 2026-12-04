@@ -4,75 +4,68 @@
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<title>Gearbox2D Benchmarks | Performance Comparison</title>
+		<link rel="icon" href="./favicon.ico" sizes="32x32" />
+		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+		<link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192" />
+		<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+		<link rel="manifest" href="./site.webmanifest" />
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link
+			crossorigin="anonymous"
 			href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Orbitron:wght@400;700;900&family=Fira+Code&display=swap"
 			rel="stylesheet"
 		/>
-		<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" />
+		<link
+			rel="stylesheet"
+			crossorigin="anonymous"
+			href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css"
+		/>
 		<style>
 			.engine-tabs {
 				display: flex;
 				background: var(--bg-surface);
 				border-bottom: 1px solid var(--border);
 				padding: 0 20px;
-				gap: 15px;
+				flex-wrap: wrap;
+				column-gap: 8px;
+				row-gap: 0;
+			}
+
+			[hidden] {
+				display: none !important;
+			}
+
+			.engine-divider {
+				border-left: 1px solid var(--border);
+				margin: 8px 4px;
 			}
 
 			.engine-tab {
 				cursor: pointer;
-				font-family: "Orbitron", sans-serif;
-				font-size: 0.8rem;
+				font:
+					0.8rem "Orbitron",
+					sans-serif;
 				color: var(--text-muted);
+				background: transparent;
+				border: 0;
 				border-bottom: 2px solid transparent;
-				transition: all 0.2s;
 				text-transform: uppercase;
 				letter-spacing: 1px;
-				display: flex;
-				align-items: stretch;
-				padding: 0;
-			}
-
-			.engine-tab-text {
 				padding: 12px 10px;
-				display: flex;
-				align-items: center;
 			}
 
-			.engine-toggle-wrapper {
-				display: none;
-				padding: 12px 10px;
-				cursor: pointer;
-				transition: all 0.2s;
-				border-right: 1px solid transparent;
+			.engine-tab:disabled {
+				opacity: 0.35;
+				cursor: default;
 			}
 
-			.engine-toggle-wrapper:hover {
-				background: rgba(255, 255, 255, 0.1);
-			}
-
-			.engine-tab.active[data-engine="all"] ~ .engine-tab .engine-toggle-wrapper,
-			.engine-tab.active[data-engine="all"] .engine-toggle-wrapper {
-				display: flex;
-				align-items: center;
-				border-right: 1px solid var(--border);
-			}
-
-			.engine-toggle {
-				width: 14px;
-				height: 14px;
-				cursor: pointer;
-				accent-color: var(--accent-cyan);
-				margin: 0;
-			}
-
-			.engine-tab:hover {
+			.engine-tab:hover:enabled {
 				color: var(--text-main);
 				background: rgba(255, 255, 255, 0.05);
 			}
 
-			.engine-tab.active {
+			.engine-tab[aria-pressed="true"] {
 				color: var(--accent-cyan);
 				border-bottom-color: var(--accent-cyan);
 				background: rgba(0, 242, 255, 0.05);
@@ -305,20 +298,100 @@
 				margin-right: 8px;
 			}
 
-			.engine-tabs.krb-ablation-mode {
-				display: none;
-			}
-
 			#metrics.all-mode.krb-ablation-metrics {
 				top: auto;
 				bottom: 16px;
 				transform: translate(-50%, 0);
 			}
+			#sidebar #scenarios-list li.example {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 6px;
+			}
+			.scenario-help {
+				display: none;
+				flex: none;
+				width: 28px;
+				height: 28px;
+				padding: 0;
+				color: var(--accent-cyan);
+				background: transparent;
+				border: 1px solid currentColor;
+				border-radius: 50%;
+				cursor: help;
+			}
+			.selected .scenario-help {
+				display: inline-block;
+			}
+			#scenario-tooltip {
+				position: fixed;
+				z-index: 1100;
+				max-width: min(290px, calc(100vw - 24px));
+				box-sizing: border-box;
+				padding: 12px 14px;
+				background: #152332;
+				color: #edf5fc;
+				border: 1px solid #526878;
+				border-radius: 6px;
+				font: 0.85rem/1.5 system-ui;
+			}
+			#content.precision #metrics {
+				position: relative;
+				inset: auto;
+				transform: none;
+				width: auto;
+				margin: 0;
+				padding: 6px 20px;
+				box-shadow: none;
+			}
+			#content.precision #metrics > :is(#fps, #memory, #bodies, #avg-step-time, #engine-name) {
+				display: none !important;
+			}
+			#content.precision #metric-chart-container {
+				height: clamp(70px, 16vh, 150px);
+				margin: 0;
+				padding: 0;
+			}
+			#content.precision #canvas-container {
+				min-height: 185px;
+			}
+			#content.precision #canvas-container:is(.layout-3, .layout-4) {
+				min-height: 420px;
+			}
+			#content.precision {
+				overflow-y: auto;
+			}
+			@media (max-width: 700px) {
+				#content.precision #canvas-container {
+					flex: none;
+					height: 215px;
+				}
+				#content.precision #canvas-container.layout-2 {
+					height: 430px;
+					grid-template-columns: 1fr;
+					grid-template-rows: repeat(2, 1fr);
+				}
+				#content.precision #canvas-container:is(.layout-3, .layout-4) {
+					height: auto;
+					grid-template-columns: 1fr;
+					grid-auto-rows: 215px;
+					grid-template-rows: none;
+				}
+				#content.precision .empty-slot {
+					display: none;
+				}
+				#content.precision #metrics {
+					flex: none;
+					width: 100%;
+					box-sizing: border-box;
+				}
+			}
 		</style>
-		<script type="module" crossorigin src="./assets/benchmarks-BfdaX9ij.js"></script>
+		<script type="module" crossorigin src="./assets/benchmarks-C0KqjdTN.js"></script>
 		<link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-B5Qt9EMX.js">
-		<link rel="modulepreload" crossorigin href="./assets/engine-D7VpmS-F.js">
-		<link rel="stylesheet" crossorigin href="./assets/examples-styles-DGfjjK-Z.css">
+		<link rel="modulepreload" crossorigin href="./assets/engine-DlkK6ENl.js">
+		<link rel="stylesheet" crossorigin href="./assets/examples-styles-qwWAisLF.css">
 	</head>
 	<body>
 		<div id="sidebar">
@@ -337,6 +410,7 @@
 			</ul>
 		</div>
 
+		<div id="scenario-tooltip" role="tooltip" hidden></div>
 		<div id="main">
 			<div id="main-header">
 				<div class="header-left">
@@ -347,27 +421,18 @@
 					<h1 id="scenario-name">Loading benchmark...</h1>
 				</div>
 				<div class="header-right">
-					<label class="capture-control" title="Simulation seconds to log on the chart">
+					<label class="capture-control" data-local hidden title="Simulation seconds to log on the chart">
 						<span>Capture</span>
 						<select id="capture-seconds">
 							<option value="60">60 s</option>
-							<option value="600">600 s</option>
+							<option value="600" selected>600 s</option>
 						</select>
 					</label>
-					<label class="capture-control" title="Advance 10 simulation steps per frame">
+					<label class="capture-control" data-local hidden title="Advance 10 simulation steps per frame">
 						<input type="checkbox" id="fast-forward" />
 						<span>Fast-forward</span>
 					</label>
-					<label
-						class="capture-control"
-						id="krb-ablation-control"
-						title="Local: hide other engines and compare Gearbox2D with KRB on vs off"
-						style="display: none"
-					>
-						<input type="checkbox" id="krb-ablation" />
-						<span>KRB on / off</span>
-					</label>
-					<button id="export-button" title="Download logged series as CSV" disabled>
+					<button id="export-button" data-local hidden title="Download logged series as CSV" disabled>
 						<i class="fas fa-download"></i>
 						<span class="button-text">Export</span>
 					</button>
@@ -379,37 +444,59 @@
 			</div>
 
 			<div id="content">
-				<div class="engine-tabs">
-					<div class="engine-tab active" data-engine="all">
-						<span class="engine-tab-text">All Engines</span>
-					</div>
-					<div class="engine-tab" data-engine="compare" id="compare-tab" style="display: none">
-						<span class="engine-tab-text">Compare Builds</span>
-					</div>
-					<div class="engine-tab" data-engine="gearbox2d">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="gearbox2d" />
-						</label>
-						<span class="engine-tab-text">Gearbox2D</span>
-					</div>
-					<div class="engine-tab" data-engine="matterjs">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="matterjs" />
-						</label>
-						<span class="engine-tab-text">Matter.js</span>
-					</div>
-					<div class="engine-tab" data-engine="p2js">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="p2js" />
-						</label>
-						<span class="engine-tab-text">P2.js</span>
-					</div>
-					<div class="engine-tab" data-engine="box2dwasm">
-						<label class="engine-toggle-wrapper">
-							<input type="checkbox" class="engine-toggle" checked data-engine="box2dwasm" />
-						</label>
-						<span class="engine-tab-text">Box2D-WASM</span>
-					</div>
+				<div class="engine-tabs" role="group" aria-label="Benchmark engines and comparisons">
+					<button
+						class="engine-tab"
+						data-engine="gearbox2d"
+						aria-pressed="true"
+						title="Toggle Gearbox2D. Ctrl+click to select only this engine."
+					>
+						Gearbox2D
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="matterjs"
+						aria-pressed="true"
+						title="Toggle Matter.js. Ctrl+click to select only this engine."
+					>
+						Matter.js
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="p2js"
+						aria-pressed="true"
+						title="Toggle P2.js. Ctrl+click to select only this engine."
+					>
+						P2.js
+					</button>
+					<button
+						class="engine-tab"
+						data-engine="box2dwasm"
+						aria-pressed="true"
+						title="Toggle Box2D-WASM. Ctrl+click to select only this engine."
+					>
+						Box2D-WASM
+					</button>
+					<span class="engine-divider" aria-hidden="true"></span>
+					<button
+						class="engine-tab"
+						data-mode="threads"
+						aria-pressed="false"
+						title="Compare Gearbox2D with multithreading on and off"
+						hidden
+					>
+						MT vs ST
+					</button>
+					<button
+						class="engine-tab"
+						data-mode="krb"
+						aria-pressed="false"
+						title="Compare Gearbox2D with Kinematic Restitution Balancing on and off"
+						hidden
+					>
+						KRB
+					</button>
+					<button class="engine-tab" data-mode="compare" aria-pressed="false" hidden>Compare Builds</button>
 				</div>
 
 				<div id="canvas-container">
@@ -435,11 +522,11 @@
 							<span class="legend-color" style="color: #fbbf24; background: #fbbf24"></span>Gearbox2D (KRB
 							off)
 						</div>
-						<div class="legend-item" id="legend-st" style="display: none">
+						<div class="legend-item" id="legend-gearbox2d-st" style="display: none">
 							<span class="legend-color" style="color: #38bdf8; background: #38bdf8"></span>Gearbox2D
 							(single-threaded)
 						</div>
-						<div class="legend-item" id="legend-clone" style="display: none">
+						<div class="legend-item" id="legend-gearbox2d-clone" style="display: none">
 							<span class="legend-color" style="color: #8fbc8f; background: #8fbc8f"></span>Gearbox2D
 							(Clone)
 						</div>
@@ -450,7 +537,8 @@
 							<span class="legend-color" style="color: #a855f7; background: #a855f7"></span>P2.js
 						</div>
 						<div class="legend-item" id="legend-box2dwasm">
-							<span class="legend-color" style="color: #60a5fa; background: #60a5fa"></span>Box2D-WASM
+							<span class="legend-color" style="color: #60a5fa; background: #60a5fa"></span
+							><span id="legend-box2d-text">Box2D-WASM</span>
 						</div>
 					</div>
 				</div>
@@ -470,13 +558,17 @@
 		</div>
 
 		<!-- Engine Libraries -->
-		<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
-		<script src="https://cdnjs.cloudflare.com/ajax/libs/p2.js/0.7.1/p2.min.js"></script>
 		<script
+			crossorigin="anonymous"
+			src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"
+		></script>
+		<script crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/p2.js/0.7.1/p2.min.js"></script>
+		<script
+			crossorigin="anonymous"
 			src="https://cdn.jsdelivr.net/npm/box2d-wasm@7.0.0/dist/umd/entry.js"
 			data-box2d-dir="https://cdn.jsdelivr.net/npm/box2d-wasm@7.0.0/dist/umd"
 		></script>
-		<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+		<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 	</body>
 </html>

@@ -2,8 +2,6 @@
 
 # Gearbox2D - High-Speed 2D Physics Engine
 
-**⚠️ WORK IN PROGRESS (Beta)** - *Gearbox2D is currently in active development. APIs are subject to change.*
-
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
 ## Why Gearbox2D?
@@ -57,12 +55,15 @@ Check out [Your First Simulation](docs/first-simulation.md) for a full, copy-pas
 - [Installation](docs/installation.md) - NPM, CDN, and WebAssembly requirements.
 - [Your First Simulation](docs/first-simulation.md) - Build a falling box demo.
 - [Spatial Queries](docs/interaction-queries.md) - Picking, raycasts, area searches, and batched queries.
+- [Wind and drag](docs/objects-properties.md#aerodynamics) - Set `aerodynamics: true` to generate drag from a body’s exposed outline.
 - [Navigation](docs/navigation.md) - Grid setup, obstacles, and path requests.
 - [Development Guide](docs/development.md) - How to build from source and contribute.
 
+Try [Quarry Drop](https://jsideris.github.io/Gearbox2D/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
+
 ## Project Status & Roadmap
 
-Gearbox2D is currently in **Beta**. It's performant and stable, and ready for production use, but is still a WIP and will be receiving considerable updates over coming months to get it to something I am willing to refer to as "v1". The [project roadmap](plan.md) lists active work in priority order and the use cases that would justify future features.
+The next release will mark the Gearbox2D launch. See the [project roadmap](plan.md) for completed features and future work.
 
 ## Contributing
 
@@ -129,7 +130,7 @@ Gearbox2D introduces several architectural advancements designed for modern, lar
 *   **Kinematic Restitution Balancing (KRB)** is enabled by default. For bouncing contacts, it accounts for velocity added by external forces during the step and adjusts rebound speed for the displacement expected from position correction.
 
 ## Project Status
-Gearbox2D has been in development since 2023 and was first published to npm in January 2026. The engine is currently in **Beta**. The public API is evolving. Grid navigation is available and fluid dynamics is planned.
+Gearbox2D has been in development since 2023 and was first published to npm in January 2026.
 
 [View the Development Roadmap →](#plan)
 
@@ -667,24 +668,21 @@ For a **research-only** native build with KRB disabled (algorithm ablation, not 
 
 # Gearbox2D roadmap
 
-## Active work
+## Work driven by game requirements
 
-Measure worker overhead and prototype batching small independent islands. Compare median and p95 step times with the current single-threaded and multithreaded builds on the same browser workloads. Use the measurements to decide whether to change worker dispatch. [Issue #27](https://github.com/JSideris/Gearbox2D/issues/27)
+**Navigation and agents.** Extend the batched grid planner when a game exposes a specific routing limitation. Local steering, goals, and tactics stay with the game.
 
-## Completed work
+**Serialization.** Define which world state a game needs to preserve across a save/load or rollback round trip when a concrete use case comes up. The engine has no world snapshot and restore API today.
 
-The roadmap sweep covers spatial queries, runtime edits, collision and stability regressions, showcase fixes, and the browser benchmark. It also records the subsequent cradle and slab fixes. [Findings by issue](https://github.com/JSideris/Gearbox2D/blob/master/studies/roadmap-sweep.md)
+**Continuous collision detection.** The engine uses speculative contacts and motion-padded bounds to prevent tunneling in cases such as a fast circle hitting a thin wall. Prioritize broader CCD when a collision required by a game still tunnels at supported settings. [Thin-wall regression](cpp/tests/repro_aabb_issue.cpp)
+
+## Companion systems
+
+General fluid simulation and continuously deforming matter belong in companion systems. Defer evolving wakes and turbulence until a game needs them.
 
 ## Current architecture
 
 The C++/WASM engine uses a sequential-impulse solver with hard contacts, velocity-space springs, and Kinematic Restitution Balancing enabled by default. The broad phase pads fixture bounds for linear and angular motion. Bodies can hold multiple fixtures, and the wrapper decomposes concave polygons into convex pieces. Games can query the spatial index and batch grid A* or hierarchical path requests. See the [world guide](https://github.com/JSideris/Gearbox2D/blob/master/docs/architecture-world.md), [shape guide](https://github.com/JSideris/Gearbox2D/blob/master/docs/shapes.md), and [navigation guide](https://github.com/JSideris/Gearbox2D/blob/master/docs/navigation.md).
-
-## Future directions
-
-- **Edge or chain terrain.** Revisit when a level needs boundary behavior that existing fixtures cannot represent adequately. Use that level to define the expected contacts at segment endpoints.
-- **State serialization.** A save/load or network consumer should specify which state must survive a round trip. Rendering already has access to live WASM views.
-- **Aerodynamics and buoyancy.** Scope wind and velocity-dependent drag around a game workload and a measurable force response. Treat buoyancy separately when a water scene supplies an acceptance test.
-- **Navigation and world scale.** Revisit navmeshes, local avoidance, inverse kinematics, or danger maps when a game demonstrates a limit of grid paths, queries, or game-side steering. Revisit world-coordinate precision when a target map establishes the required range and accuracy.
 
 
 --- SECTION: architecture-world.md ---
@@ -725,7 +723,7 @@ async function start() {
 
 ### 2. World Creation
 
-`gearbox.createWorld()` allocates a new physics world in the WebAssembly heap. While you can create multiple worlds for side-by-side simulations or isolated UI physics, each world consumes a significant block of WASM memory.
+`gearbox.createWorld()` allocates a new physics world in the WebAssembly heap. For large maps, create a world for each active area of interest and keep its origin near the action. Each world consumes WASM memory and steps independently. [Coordinate system and units](#architecture-coordinates)
 
 ### 3. Stepping the Simulation
 
@@ -1107,12 +1105,13 @@ The engine is tuned for objects roughly between **0.1 and 10.0 units** in size. 
 - The `World::step(dt)` function expects `dt` in seconds (e.g., `1.0 / 60.0`). 
 - Avoid using very large or very small time steps.
 
-## Multi-Scale Simulations
+## Large worlds
 
-If your simulation operates on vastly different scales (e.g., a solar system or a microscopic environment):
+Create a separate physics world for each active area of interest, with its origin near the bodies simulated there. Keep each area's origin in game coordinates. With shared axes and units, subtract the area origin from a game position before creating a body or issuing a query. Add the origin back when reading a body position for rendering or gameplay.
 
-- **Planetary Scale**: Instead of using actual kilometers, scale your world down so that your primary actors are within the "stable range" (0.1 - 10 units). You can apply a visual scaling factor in your renderer.
-- **Microscopic Scale**: Scale up your units. If you are simulating microbes, 1 unit could represent 1 micrometer.
+For example, a room centered at game position (1,000,000, 40) can place a crate at local position (3, 2). Its game position is (1,000,003, 42). Choose local units so typical interacting bodies remain in the 0.1–10 unit range.
+
+Contacts, joints, and spatial queries operate within one world. Keep bodies that need to interact in the same world. When an object moves between areas, the game can recreate it between steps using the destination's local position. With fixed origins and shared axes and units, preserve its orientation and linear and angular velocities.
 
 ## Summary Table
 
@@ -1382,8 +1381,142 @@ While the override is active, changing a fixture’s density keeps the total mas
 Assign zero or a negative mass to clear the override. Mass and inertia immediately reflect the current fixture densities and follow subsequent density edits. Fixed and kinematic bodies ignore mass assignments.
 
 ### Damping
-- `linearDamping`: Simulates air resistance or drag (0.0 to 1.0).
+- `linearDamping`: Applies a force proportional to world-space velocity. Defaults to 0.05.
 - `angularDamping`: Simulates rotational friction (0.0 to 1.0).
+
+### Aerodynamics
+
+Set `aerodynamics: true` on a dynamic body to generate drag from its exposed shape. The defaults are 1 m of out-of-plane depth and a drag coefficient of 1. Passing only `depth` or `dragCoefficient` also selects automatic geometry, as does `surfaces: "auto"`. Depth must be positive. The coefficient is a nonnegative, developer-set multiplier shared by the body’s surfaces. Shape affects the load through surface area, orientation, and position. Aerodynamics replaces linear damping while enabled. Call `body.setAerodynamics(false)` to restore the body's configured linear damping. Angular damping is independent.
+
+```typescript
+world.setAir({ velocity: { x: 12, y: 0 }, density: 1.225 });
+const plate = world.createBody({
+    shape: gearbox.shapes.BOX, width: 4, height: 0.2, mass: 2,
+    aerodynamics: true,
+});
+plate.setAerodynamics({ depth: 0.4, dragCoefficient: 1.1 });
+```
+
+For generated surfaces, each substep samples air velocity and density along the outline. A windward sample feels a normal force proportional to `0.5 * density * dragCoefficient * area * normalSpeed²`. Its area is its share of outline length times depth. The local speed includes rotation, so the total force can turn an asymmetric body or slow a spinning plate. The center of pressure can move as wind or orientation changes. The off-center drag example shows how shifting ballast inside a box changes its turning response in the same wind. [Run Off-center drag](showcase.html#off-center-drag)
+
+Enable [waterline drag](planned-fluid-dynamics.md#crossing-the-waterline) with `world.setWater({ surfacePoint, drag: true })` to apply water pressure on submerged portions of automatic surfaces. Buoyancy is independent.
+
+#### Tangential resistance
+
+Use `body.setAerodynamics({ shearCoefficient: 0.01 })` to resist sliding along each surface. The dimensionless coefficient defaults to zero and must be finite and nonnegative. The example value is illustrative. Calibrate it for the intended fluid and speed range. If an existing drag coefficient already includes skin friction, revisit it when adding shear.
+
+Shear opposes local tangential slip on both windward and trailing surfaces. Before finite-step scaling its magnitude is `0.5 * density * shearCoefficient * area * slipSpeed²`. A spinning disk slows even though normal pressure produces no torque. Set `dragCoefficient: 0` to isolate shear and disable angular damping when measuring spin decay. Pressure and shear share a timestep correction to prevent energy gain in still fluid.
+
+Generated surfaces use the same shear coefficient in air and water when waterline drag is enabled. Manual plates apply shear once over their stated area in air. Explicit silhouettes and proxies reject positive shear. Automatic geometry that falls back to silhouette drag for a solid AABB has no shear until surface geometry is available again.
+
+#### Automatic geometry
+
+- Boxes, polygons, circles, ellipses and capsules can share a body. Automatic drag samples the exterior of their solid union. Internal seams, enclosed ballast, sealed cavities, points and sensors add no area. Disconnected outlines and open recesses are included. By default each sample sees the prescribed wind independently, even behind another surface. Other bodies also leave the wind unchanged.
+- Curved compounds use locally refined chords to locate exposed intervals, then sample positions and normals on the curves. Gaps or overlaps near float-coordinate precision can change topology. Radial pressure produces zero torque on a disk centered at the center of mass.
+- **Migration for curved compounds.** Automatic drag now produces torque and costs more, especially on the first step after geometry edits. For the previous center-applied model, select `surfaces: "silhouette"`. A solid world-aligned AABB still selects that model for the whole body.
+- Body translation and rotation reuse the cached local geometry. Fixture setters invalidate it, and the next substep rebuilds once after a batch of changes. Depth and coefficient edits reuse the samples. After changing geometry or sensor flags through raw WASM buffers, call `body.invalidateAerodynamicGeometry()` before stepping.
+
+#### Geometric self-shielding
+
+Use `body.setAerodynamics({ selfShielding: true })` to shelter parts of an automatic outline behind other edges of the same body. This is useful for open recesses, narrow gaps and separated panels. The engine traces upstream along each point’s fluid-relative motion, including spin, and integrates normal pressure and torque over the exposed segments. A convex outline keeps the existing fast path. Shape edits rebuild the blocker cache. Turning or translating reuses it.
+
+This option models direct exposure with the geometry frozen at the current instant. It assumes complete shelter regardless of gap distance. It leaves tangential shear and other bodies alone. It does not predict wake recovery, reversed pressure or turbulence. Speed curves apply at local sample speeds. Set the option to false or omit it to resume independent pressure.
+
+Boxes, polygons, disks, ellipses and capsules can share a shielded body. Curved compounds approximate shadow boundaries with short chords and vary the pressure normal along each chord. Small openings and grazing shadows can be sensitive to this approximation. Building and evaluating blockers costs more on detailed outlines. With grid air, each exposed point uses its local wind and density. The upstream ray stays straight even if the wind changes farther along it. Fine grids cost more when an edge crosses many cells. With water drag, both the receiver and blockers are clipped to the same medium. A dry surface cannot shelter a submerged one. Wet pressure uses the current and ignores airspeed curves. Shear remains independent of visibility. Hydrostatic buoyancy alone works with shielding. Authored plates, wings and explicit silhouettes reject this option.
+
+Shielding stops at the body boundary, even for bodies connected by joints. Large curved compounds can be expensive to rotate and especially to rebuild. Batch fixture edits before stepping. Detailed outlines share a body-local blocker hierarchy that survives rotation. Small outlines cache projected blockers directly.
+
+#### Advanced drag definitions
+
+Use `body.setAerodynamics({ surfaces: "silhouette" })` for drag through the center of mass. This mode samples wind once per substep and opposes air-relative velocity. Its drag area is the width perpendicular to the flow times depth. With fixture geometry, that width spans the outermost solid projections, including gaps. An explicit proxy also selects this model, for example `{ proxy: { shape: "capsule", width: 1, height: 4 } }`. Box, ellipse and vertical capsule proxies take full dimensions. A circle takes a diameter.
+
+To place drag surfaces yourself, supply a nonempty list. The list replaces automatic geometry. Each plate supplies its own area, so omit the body-wide `depth` and `proxy` options. Positions are body-local offsets from the current center of mass, `normalAngle` is in radians from local +x, and `area` is in m² including depth. Each authored plate feels flow from either side. Overlapping authored plates each contribute their own force.
+
+```typescript
+body.setAerodynamics({
+    surfaces: [{ x: 0.6, y: 0, normalAngle: Math.PI / 2, area: 1.6 }],
+});
+body.setAerodynamics(true); // Resume automatic geometry.
+```
+
+#### Lifting surfaces
+
+Use `wings` for a glider with an authored lift and drag curve (a polar). Wings replace **all** automatic pressure, plate and shear loads on that body. Include fuselage resistance in your coefficients or add a separate drag-only wing. Buoyancy remains independent. Wings sample air even underwater. Use automatic surfaces for waterline pressure.
+
+```typescript
+// Illustrative symmetric polar. Add samples near stall for finer control.
+const polar = [
+    [-180, 0, 0.08], [-90, 0, 1.4], [-25, -0.5, 0.35], [-14, -1.1, 0.08],
+    [0, 0, 0.02], [14, 1.1, 0.08], [25, 0.5, 0.35], [90, 0, 1.4],
+].map(([degrees, lift, drag]) => ({ angle: degrees * Math.PI / 180, lift, drag }));
+
+body.setAerodynamics({ wings: [
+    { x: 0, y: 0, area: 2, chordAngle: 0.08, polar },
+    { x: -1.2, y: 0, area: 0.3, polar },
+] });
+```
+
+Each wing samples wind and rotational motion at its body-local center of pressure `(x, y)` in metres from the center of mass. Use positive reference `area` in m². The forward chord points along local +x by default. Rotate it by `chordAngle` radians. Angle of attack is the signed angle **from the point's air-relative velocity to the forward chord**. Positive lift turns that velocity toward its positive perpendicular `(-vy, vx)`. For motion along +x this means +y. Check your screen's y convention when authoring the curve.
+
+Provide at least two samples in strictly increasing radians from −π inclusive to π exclusive. The engine copies them and interpolates linearly, wrapping from the last to the first through reverse flight. Include broadside and reverse samples for tumbling. Lift is signed, drag is nonnegative and both are dimensionless. Each multiplies half the air density times reference area times squared relative speed. A falling lift coefficient beyond its peak models static stall. There is no built-in stall angle or history. The finite-step update couples all wings to preserve energy under pure lift in uniform air within rounding. Check timestep sensitivity on light, fast-turning bodies.
+
+#### Speed-dependent coefficients
+
+Add a `speedCurve` to any aerodynamic definition. This illustrative game curve increases drag near Mach 1. Supply your own measurements for the shape and atmosphere.
+
+```typescript
+world.setAir({ density: 1.2, speedOfSound: 340 });
+body.setAerodynamics({
+    speedCurve: {
+        unit: "mach",
+        points: [
+            { speed: 0.7, drag: 1 },
+            { speed: 1.05, drag: 1.8 },
+            { speed: 1.4, drag: 1.3 },
+        ],
+    },
+});
+```
+
+Use `unit: "m/s"` for airspeed directly. Mach divides local airspeed by `speedOfSound` in m/s, a positive atmosphere-wide value for uniform or grid air. It defaults to 343 m/s unless you supply temperature or pressure for uniform air. Speed includes spin and local wind at each surface. Silhouettes use the center of mass.
+
+Supply at least two strictly increasing nonnegative speeds. Each point has optional nonnegative `drag` and `lift` multipliers, both defaulting to one. Drag scales air pressure and shear, or wing drag. Lift scales signed wing lift. The engine copies the table, interpolates linearly and holds the endpoints. Water loads keep their original coefficients. Replacing aerodynamics without a curve restores constant multipliers.
+
+Place more samples near rapid changes. Check that a substep does not skip a narrow peak. All surfaces share one table, so this model cannot shift stall angle with speed or predict shock waves.
+
+#### Temperature and pressure
+
+For uniform dry air, pass temperature in °C and **absolute** pressure in Pa. The engine calculates density and sound speed once when you set the air. The same helper is available for readouts and unit conversions.
+
+```ts
+import { uniformAirProperties } from "gearbox2d";
+
+const air = { temperatureC: 15, pressurePa: 101325 };
+world.setAir(air);
+const { density, speedOfSound } = uniformAirProperties(air);
+// About 1.225 kg/m³ and 340.3 m/s
+```
+
+Supplying either input enables the dry ideal gas model. The other defaults to 15 °C or 101325 Pa. Temperature must exceed −273.15 °C and pressure must be nonnegative. Explicit `density` and `speedOfSound` independently override derived values. Omitting both atmospheric inputs preserves the original defaults. Grids still take density per sample and one shared sound speed.
+
+For absolute temperature T in kelvin, density is pressure divided by 287.05 T and sound speed is √(1.4 × 287.05 T). At fixed temperature, lower pressure reduces drag while the Mach peak stays at the same speed. A curve authored in m/s stays fixed unless you convert its points again. The model omits humidity and changes in gas composition. [Try Crossing Mach 1](showcase.html#drag-rise).
+
+#### Wind and density
+
+Air defaults to still air at 1.225 kg/m³. Set `world.setAir({ density: 0 })` for vacuum. Replace the air definition between steps to change wind over time. For a spatially varying atmosphere, supply a grid:
+
+```typescript
+world.setAir({
+    origin: { x: 0, y: 0 }, spacing: 100, columns: 2, rows: 1,
+    samples: new Float32Array([12, 0, 1.225, 20, 0, 0.8]),
+});
+```
+
+The grid stores triples of world-space x velocity, y velocity and density. The first sample is at the origin. Columns advance along +x, rows along +y. WASM copies the data on update and interpolates bilinearly at each sampling point, clamping to edge values outside the grid. World clear resets the air to its default.
+
+### Buoyancy
+
+Enable `buoyancy: true` on a dynamic body and call `world.setWater({ surfacePoint: { x: 0, y: 5 } })` to float it in flat water. Optional depth and hull settings describe its displaced volume. [Units, geometry, and runtime API](planned-fluid-dynamics.md#flat-water)
 
 ### Sleep Configuration
 - `canSleep` (boolean): Whether the body can automatically go to sleep when inactive.
@@ -1594,6 +1727,44 @@ body.createFixture({
     vertices: starVertices
 });
 ```
+
+
+--- SECTION: editable-terrain.md ---
+
+# Editable terrain
+
+In **Quarry Drop**, three copper cores rest on an uneven hillside. Drag a tunnel under a core and gravity pulls it into the recovery bay. Turn on **Show fixtures** before digging to see which boxes support the core. Use **Refill** to add material or **Cut a shaft** to release a core with the keyboard. [Play Quarry Drop](showcase.html#quarry-drop)
+
+## How a cut reaches the physics world
+
+The example stores rock in a 48 × 32 grid of quarter-metre cells. Each 8 × 8 patch owns at most one fixed body. Within a patch, consecutive solid cells form horizontal runs. Runs with matching endpoints on successive rows combine into a single box fixture. A completely solid patch therefore needs just one box.
+
+A brush stroke changes the cells it touches. Between physics steps, the example rebuilds each affected patch once with `world.removeBody` and `world.createBody`. An empty patch releases its fixed body. Nearby cores wake so they respond when support disappears. Refill skips cells that overlap a core's bounding box. The fixture overlay uses the same rectangles supplied to Gearbox2D.
+
+## Continuous surfaces with editable triangles
+
+Use `world.createTerrain()` for a fixed body made of editable triangles. The caller owns the source geometry. Pass an optional body ID to include the terrain in ID-based point queries, and an optional x, y or rotation (r) for its pose. Piece IDs belong to this terrain handle. Each exterior face lists four contour vertices in order (previous, start, end, next), with solid material to the left of the directed edge. Share the actual adjacent contour vertices across patch boundaries. Omit internal seams from the face list. An empty face list still contributes solid volume to queries and navigation.
+
+This CPU-only example refills and digs a triangular mound in an initialized world.
+
+```js
+const terrain = world.createTerrain();
+const a = { x: -2, y: 1 }, b = { x: 0, y: 0 }, c = { x: 2, y: 1 };
+const mound = {
+  id: 1,
+  vertices: [a, b, c],
+  exteriorFaces: [[c, a, b, c], [a, b, c, a], [b, c, a, b]],
+};
+terrain.applyEdits({ upsert: [mound] });
+world.step();
+terrain.applyEdits({ remove: [1] });
+world.step();
+terrain.applyEdits({ upsert: [mound] });
+```
+
+Call `applyEdits` between steps with counterclockwise triangles in local metres. Reusing a piece ID updates the existing fixture. `terrain.getFixture(id)` returns its proxy. Supply all changed pieces and any neighbors whose contour directions changed in the same batch. Geometry, duplicate IDs and available fixture capacity are checked before mutation. The fixed body is available as `terrain.body` for query comparisons. Call `terrain.destroy()` when its pieces are no longer needed.
+
+With navigation tracking enabled, the next `nav.syncStatic()` or path search applies the old and new footprints, including edits that preserve the bounding box. [Navigation](navigation.md)
 
 
 --- SECTION: joints-overview.md ---
@@ -2181,6 +2352,28 @@ Opted-in sensor pairs take part in the contact graph like any other pair (narrow
 - **Hand-moved bodies lag one step.** Queries see the broadphase as of the last `world.step()` (above). [Navigation](navigation.md) tracking is not affected, because it reads the fixture's real pose.
 - **Use queries, not scans.** For "is anything touching X" or "who is near X", a query or a sensor's contact events cost about as much as the few candidates they return. Looping over every body costs as much as the whole world.
 
+## Persistent force zones
+
+Use a field for a constant world-space force, in newtons. The world samples each dynamic body's center at the start of every velocity substep. The boundary is inclusive, and overlapping fields add. A body with several fixtures receives the force once. An optional mask selects bodies with at least one matching fixture category. Omitting the mask includes fixtureless dynamic bodies with positive mass.
+
+```ts
+const fan = world.createForceField({
+    region: { shape: "box", minX: 0, minY: -2, maxX: 8, maxY: 2 },
+    force: { x: 12, y: 0 },
+});
+
+fan.update({
+    region: { shape: "circle", x: 4, y: 0, radius: 2 },
+    force: { x: 0, y: 6 },
+    mask: 0x02,
+});
+fan.remove();
+```
+
+Updates replace the full definition. Changes to a body's net field force wake it on the next substep. Bodies can sleep under a steady supported load. Clearing or destroying a world invalidates its field handles.
+
+For a position-dependent effect, query the region on each fixed tick and apply the game-defined force to each recipient. The **Radial Gravity** showcase uses a softened attraction with force proportional to mass, giving different masses the same acceleration at a given position. The showcase uses the default single velocity substep.
+
 
 --- SECTION: navigation.md ---
 
@@ -2188,7 +2381,7 @@ Opted-in sensor pairs take part in the contact graph like any other pair (narrow
 
 Gearbox2D can plan paths for many agents natively. Each world has one nav grid of cells, each blocked or free. Path requests queue up during the tick, and `world.findPaths(budget)` runs all of them in **one** WASM call. Results come back through a shared `Float64Array`.
 
-The planner is a C++ port of gear3engine's g3e-ai `NavGrid` (typed-array A*) and `NavHierarchy` (HPA*). It uses the same rasterisation, neighbour order, tie-breaking, smoothing and options, so it returns the same paths as the JS version, point for point. `scripts/nav-parity-test.mjs` checks this on 30 seeded worlds.
+The planner is a C++ port of gear3engine's g3e-ai `NavGrid` (typed-array A*) and `NavHierarchy` (HPA*). On unweighted grids, it uses the same rasterisation, neighbour order, tie-breaking and smoothing as the JS version. `scripts/nav-parity-test.mjs` checks this on 30 seeded worlds.
 
 To see it running, open the **Nav Arena** showcase (`showcase.html#nav-arena`). Twelve bots cross a maze, sliding gates and drifting crates, with one batched `findPaths` call per tick. Its source is `site/examples/showcase/nav-arena.ts`.
 
@@ -2249,6 +2442,24 @@ nav.commitBase();                   // applied at the next sync
 
 `nav.blocked` is what A* treats as static (base layer plus tracked fixtures), as of the last sync. Call `nav.syncStatic()` first if you need it up to date right after creating bodies, for example to flood-fill the reachable area before picking spawn points.
 
+## Terrain weights
+
+Use `nav.setTerrainWeights(weights)` to give each cell a traversal multiplier for `GRID`, `HPA`, and `HPA_CORRIDOR`. Pass a row-major array of exactly `nav.cols * nav.rows` finite numbers of at least `1`. The setter copies the array. For example, assign grass a weight of `2` and road cells a weight of `1`:
+
+```js
+const weights = new Float64Array(nav.cols * nav.rows).fill(2);
+for (const index of roadCellIndices) weights[index] = 1;
+nav.setTerrainWeights(weights);
+```
+
+A grid step costs its distance times the average of the two cell weights. Smoothing checks the terrain crossed by each shortcut and keeps the detour when the shortcut would cost more. The result's `length` still reports geometric distance. Blocked cells remain impassable at every weight.
+
+Hierarchical routing uses the same costs inside clusters and across their boundaries. Each opening can gain up to two entrances at cheap crossings. The route is approximate. Use weighted `GRID` as the quality reference. Plain `HPA` checks static obstacles. Corridor refinement and smoothing also check moving and request-local obstacles.
+
+Terrain edits take effect at the next search or explicit `nav.syncStatic()`. That sync rebuilds affected cluster routes, including the other side of an edited boundary, before the request expansion budget starts. Batch repaints before syncing. A changed map restarts unfinished searches on their next slice. Invalid input preserves the current map. A uniform map or `null` restores ordinary distance routing. Switching between uniform and weighted costs, or changing the global normalization for extreme weights, rebuilds the whole hierarchy.
+
+Try **Preferred Roads** in **Agents & Navigation** (`showcase.html#preferred-roads`). Adjust the north road, south road, and off-road weights to reroute the couriers in transit. Drag the roadblock to compare HPA with corridor refinement.
+
 ## Moving obstacles
 
 Moving obstacles are discs, inflated by the clearance, with the same semantics as `NavGrid.setDynamicObstacles` / `pushDynamicObstacles` / `popDynamicObstacles`. Use them for things that move every tick, such as crates, other units or a fire zone. They cost nothing until a search reads them, and they never touch the hierarchy.
@@ -2300,18 +2511,18 @@ for (const r of world.findPaths(6000, 150)) {
 
 | Mode | Same as | Sees | Use for |
 |---|---|---|---|
-| `NAV_MODE.GRID` | `NavGrid.findPath` | walls, moving obstacles and the request's `discs` | short hops, or small grids |
-| `NAV_MODE.HPA` | `NavHierarchy.findPath` | walls only | long routes where moving things don't matter (strategic planning) |
-| `NAV_MODE.HPA_CORRIDOR` | `NavHierarchy.findPath(.., { dynamic: "corridor" })` | walls first, then moving obstacles inside the route's clusters | long routes that must dodge moving things |
+| `NAV_MODE.GRID` | `NavGrid.findPath` | walls, moving obstacles, the request's `discs` and optional terrain weights | short hops, small grids, or a full-grid quality reference |
+| `NAV_MODE.HPA` | `NavHierarchy.findPath` | walls and optional terrain weights | long routes where moving things don't matter (strategic planning) |
+| `NAV_MODE.HPA_CORRIDOR` | `NavHierarchy.findPath(.., { dynamic: "corridor" })` | terrain weights and walls, then moving and request-local obstacles in the corridor | long routes that must dodge moving things |
 
-An HPA or corridor request made before `buildHierarchy` finishes with `NO_HIERARCHY`.
+An HPA or corridor request made before `buildHierarchy` returns `NO_HIERARCHY`.
 
 **Budget.** `world.findPaths(budget, minSlice = 0)` (or `nav.findPaths`) runs queued requests oldest first, until `budget` A* node expansions have been spent across the whole call. A request that runs out of budget keeps its search state and **continues next tick**, so a long route spreads over several ticks instead of causing a spike. `minSlice` gives every queued request at least that many expansions even after the budget is spent, so new requests are never starved by one huge search. Pass `Infinity` to finish everything now. `maxExpanded` (default 200 000) gives up on a single search, like the JS planner, and the request finishes with `NO_PATH`.
 
 **Results.** Each result is `{ id, status, expanded, length, points }`:
 
 - `id` is the number you passed to `request`. Ids are yours, so a sequence number per request makes it easy to drop a stale answer.
-- `status` is `NAV_STATUS.PATH`, `NO_PATH`, `NO_HIERARCHY` or `BAD_REQUEST` (unknown mode).
+- `status` is `NAV_STATUS.PATH`, `NO_PATH`, `NO_HIERARCHY`, or `BAD_REQUEST` (unknown mode). The exported `TERRAIN_UNSUPPORTED` value is retained for compatibility.
 - `points` are the waypoints after the start, ending at the goal, or at the free spot nearest to it when the goal is blocked. A blocked start is moved to the nearest free cell the same way.
 - `length` is the polyline length from the start through every point.
 - `expanded` counts the nodes this request expanded, over every slice and restart.
@@ -2362,6 +2573,16 @@ for (let k = 0, at = 1; k < n; k++) {
 ## Performance
 
 On the Saucers ctf map (400 × 400 cells, 150 routes over 150 m), native plain A* runs about 1.1–1.15× faster than the JS typed-array A* in V8. HPA and the HPA corridor run about 1.3× faster, and building the hierarchy is about 3× faster (about 11 ms vs 35 ms). The search is limited by heap and memory traffic, which V8 already handles well. The bigger gains come from batching: one crossing per tick (about 0.1 µs for an empty call), and time-sliced requests that spread the work across ticks. `scripts/nav-bench.mjs` reproduces these numbers.
+
+## Door Trials
+
+In [Door Trials](showcase.html#door-trials), three agents approach from each side of a 1.10-unit opening. Each agent is 0.60 units wide and keeps its assigned destination. **Yield on** gives the first arrival the doorway until its body clears the exit. Waiting agents move aside to leave room for outgoing traffic.
+
+Choose **Yield off** to run the same queues with closest-approach steering alone. Amber rings mark agents touching near the doorway. **Reset trial** restarts the current setting. Run `node scripts/nav-arena-smoke.mjs` to compare arrivals, stalls, and direction reversals.
+
+## Grid Clearance
+
+In [Grid Clearance](showcase.html#grid-clearance), the agent radius sets `clearance` on a fixed-resolution grid. Amber cells show where the planner rules out placing the agent's center. Increase the radius to close the shortcut, send the route through the wider gap, then close that gap too. The exact cutoff depends on the gap, the cell size, and the rasterization mode.
 
 
 --- SECTION: graphics-debug.md ---
@@ -2488,9 +2709,76 @@ For broad-phase collision detection, Gearbox2D uses a high-performance **Boundin
 
 --- SECTION: planned-fluid-dynamics.md ---
 
-# Fluid Dynamics (Planned)
-TODO
+# Aerodynamics and buoyancy
 
+Gearbox2D applies both models as optional external loads during velocity integration. Enabling aerodynamics generates drag surfaces from the exposed outline of supported bodies. Local wind and surface motion determine force and torque. Alternatives include center-applied silhouette drag, manual plates and [authored wings with lift, drag and static stall](objects-properties.md#lifting-surfaces). Hydrostatic buoyancy depends on the volume of water a hull displaces, including at rest. A body can opt into either or both.
+
+For a vehicle validation example, compare a steady glider’s horizontal range per metre of descent with its lift-to-drag ratio. For water entry, vary the starting height slightly and compare momentum changes over the same time window. A flat face crossing all at once makes peak load sensitive to the exact step of impact.
+
+## Interactive examples
+
+- [Homebound · Island Post](showcase.html#homebound) simulates a cat courier’s flight from liftoff to splashdown. Steer with A/D, the arrow keys or touch. Press Space or tap STAGE for ignition, engine cutoff, booster separation, capsule release, drogue deployment and main canopy deployment. Fuel consumption changes the booster mass. Excessive sideways air loads can break the stack apart. Each canopy is a rigid drag surface on two distance joints. A gentle splashdown releases the canopy and leaves the capsule floating in the current. Time warp runs extra fixed steps.
+
+- [Rotor field](showcase.html#rotor-field) stress-tests up to 1,800 hinged rotors in alternating bands of wind. Reverse the flow or switch self-shielding off. The rotor panel measures time inside the physics step separately from drawing. Throughput includes frame overhead. Above the frame budget the demo limits catch-up to two fixed steps per frame and drops excess elapsed time.
+- [Self-shielding](showcase.html#self-shielding) compares two packed frames in reversing wind. Hold them upright for a matched comparison or release them to see how the measured force and torque change as they turn.
+- [Trim and stall](showcase.html#trim-glider) follows a two-wing glider. Change tail trim and compare angle of attack, speed and height loss.
+- [Tumbling float](showcase.html#current-float) drops a rotating compound body into a current. Change surface shear and watch the submerged centroid move during entry.
+- [Crossing Mach 1](showcase.html#drag-rise) compares constant drag with an illustrative speed curve. Adjust dry air temperature and absolute pressure to replay the launch. Switching between Mach and m/s converts the curve using the current sound speed.
+
+## Flat water
+
+```typescript
+world.setGravity(0, 9.81);
+world.setWater({ surfacePoint: { x: 0, y: 5 }, density: 1000 });
+
+const box = world.createBody({
+    x: 3, y: 4.75, mass: 500,
+    shape: gearbox.shapes.BOX, width: 2, height: 1,
+    buoyancy: { depth: 1 },
+});
+world.step();
+const { area, volume, center } = box.submersion;
+```
+
+The surface passes through the world-space point and is perpendicular to world gravity. Water fills the gravity-facing half-plane. Density defaults to 1,000 kg/m³. Out-of-plane depth defaults to 1 m. Each velocity substep applies the weight of displaced fluid, opposite world gravity, at the centroid of the submerged area. Body gravity scale controls body weight independently. With zero gravity the water plane has no defined down direction and the sample is empty.
+
+In the example, the box displaces 0.5 m³ at a draft of 0.25 m. A tilted box develops torque as its submerged centroid moves sideways. Full immersion gives constant displacement in uniform-density water. Water drag is optional and independent of displacement.
+
+## Crossing the waterline
+
+```typescript
+world.setWater({
+    surfacePoint: { x: 0, y: 5 },
+    drag: true,
+    velocity: { x: 1.5, y: 0 },
+});
+box.setAerodynamics(true);
+```
+
+With `drag: true`, automatic pressure surfaces above the plane sample the atmosphere. Below it they use the water density and uniform current (world m/s, zero by default). The same pressure coefficient, optional [shear coefficient](objects-properties.md#tangential-resistance) and aerodynamic depth apply in both media. Set air density to zero for water resistance alone. Enable buoyancy separately for flotation, usually with the same depth. An explicit buoyancy hull changes displacement only.
+
+Straight faces split at the waterline, so the center of pressure moves during oblique entry and emergence. Independent curved samples use their submerged angular fraction and retain the sampled normal and lever. With [geometric self-shielding](objects-properties.md#geometric-self-shielding), pressure on nonconvex or disconnected outlines clips both receiving and blocking segments to the same medium. Curved pressure then uses short chords with varying normals. Shear keeps independent samples. Rays stop at the interface. A flat face exactly parallel to the waterline changes medium all at once, with a coincident face treated as dry. Fast crossings can be sensitive to timestep. The model omits impact slamming, added mass, waves and feedback into the fluid.
+
+Only automatic outlines have the geometry required to split surfaces. Authored point plates, silhouettes, proxies and the AABB fallback retain air-only drag. Calling `setWater` without `drag: true`, clearing water, setting density to zero or using zero world gravity restores air-only drag.
+
+## Displacement shapes and runtime edits
+
+Set `buoyancy: true` for a dynamic body with one solid box, axis-aligned box, convex polygon, circle, ellipse or capsule. Points and sensors contribute zero displacement. An empty body may enroll before its fixture is added. Dimensions and sensor edits refresh automatic displacement. If later edits leave multiple solid pieces, automatic displacement pauses until there is a single piece again or an explicit hull is supplied.
+
+Use a body-local convex outline for a compound collider, a hollow hull, or a collision shape that decomposes into multiple pieces. Supply 3–8 distinct vertices in boundary order, in either winding. Collinear vertices along a side are supported. Coordinates are relative to the body's current center of mass.
+
+```typescript
+box.setBuoyancy({ depth: 1.5, hull: [
+    { x: -1, y: -0.4 }, { x: 1, y: -0.4 },
+    { x: 0.7, y: 0.4 }, { x: -0.7, y: 0.4 },
+] });
+```
+
+`body.submersion` returns the most recent physics sample, with area in m², volume in m³ and centroid in world metres. An empty sample has zero area and volume and a null center. The centroid corresponds to the pose at force evaluation, before position integration. Read it on demand for UI or diagnostics.
+
+Call `body.clearBuoyancy()` to remove enrollment, `world.setWater(...)` to replace the surface or density, and `world.clearWater()` to remove the water while keeping body enrollment. World clear resets both. A world with no active water/body pair takes the existing velocity path.
+
+[Wind and drag API](objects-properties.md#aerodynamics)
 
 
 --- SECTION: planned-ccd.md ---
