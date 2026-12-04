@@ -574,7 +574,7 @@
 			import { ensureBenchmarkThreads } from "./utils/benchmark-threads.ts";
 			import { MatterAdapter, P2Adapter, Box2DAdapter } from "./utils/adapters/competitor-adapters.ts";
 			import { ProtocolRenderer } from "./utils/protocol-renderer.ts";
-			import { scenarios } from "./benchmarks/scenarios.ts";
+			import { scenarios, SIM_DT } from "./benchmarks/scenarios.ts";
 
 			import { drawPrecisionStage } from "./benchmarks/precision-stage.ts";
 
@@ -597,7 +597,6 @@
 			const engineOrder = engineButtons.map((button) => button.dataset.engine);
 			const engineNameEl = document.getElementById("engine-name");
 			const engineLegend = document.getElementById("engine-legend");
-			const SIM_DT = 1 / 60;
 			const SAMPLE_EVERY = 60;
 			const FAST_FORWARD_STEPS = 10;
 
@@ -870,7 +869,7 @@
 			window.addEventListener("resize", closeHelp);
 			document.addEventListener("scroll", closeHelp, true);
 
-			const unlistedScenarios = new Set(["pile-sleep", "arcade-ball-return", "circle-pile"]);
+			const unlistedScenarios = new Set(["arcade-ball-return", "circle-pile"]);
 
 			function populateScenarios() {
 				scenariosList.innerHTML = "";

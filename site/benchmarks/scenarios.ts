@@ -4,6 +4,8 @@ import { ballReturn } from "./ball-return";
 import { precisionStage } from "./precision-stage";
 import { PhysicsEngineAdapter } from "../utils/physics-protocol";
 
+export const SIM_DT = 1 / 60;
+
 export interface Scenario {
 	name: string;
 	help?: string;
@@ -245,11 +247,33 @@ export const ConservationOfEnergyScenario: Scenario = {
 	},
 };
 
+const bounceMetric = {
+	metricLabel: "Time-aligned energy / E0",
+	csvMetric: "aligned_e_over_e0",
+	csvExtras: { raw_e_over_e0: (state: any) => state.rawEnergyRatio },
+	tracksEnergy: true,
+};
+
+function bounceEnergy(
+	adapter: PhysicsEngineAdapter,
+	state: any,
+	id: string,
+	gravity: number,
+	referenceY: number,
+	startY: number,
+) {
+	const velocity = adapter.getVelocity(id);
+	const height = referenceY - adapter.getPosition(id).y;
+	const initial = gravity * (referenceY - startY);
+	const raw = (velocity.x ** 2 + velocity.y ** 2) / 2 + gravity * height;
+	state.rawEnergyRatio = raw / initial;
+	return (raw + (gravity * velocity.y * SIM_DT) / 2) / initial;
+}
+
 export const HighPressureBouncyCircleScenario: Scenario = {
 	name: "High-Pressure Bouncy Circle",
-	help: "Tracks the energy of a bouncing circle in a confined space.",
-	metricLabel: "Energy / E0",
-	tracksEnergy: true,
+	help: "Tracks the energy of a bouncing circle in a confined space. All engines use the same free-flight estimate: add m·g·vy·dt/2 (downward positive) to remove the half-step gravity offset. Impacts can still introduce error. CSV includes unadjusted energy.",
+	...bounceMetric,
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
 
@@ -277,31 +301,25 @@ export const HighPressureBouncyCircleScenario: Scenario = {
 	},
 	getMetric(adapter, state) {
 		const g = 400;
-		const mass = 1.0;
 		const innerWidth = 10;
 		const innerHeight = 3;
 		const startY = -0.85;
 		const escapeMargin = 0.25;
-
-		if (state.initialEnergy === undefined) {
-			state.initialEnergy = mass * g * -startY;
-		}
 
 		const pos = adapter.getPosition("bouncy-circle");
 		if (Math.abs(pos.x) > innerWidth / 2 + escapeMargin || Math.abs(pos.y) > innerHeight / 2 + escapeMargin) {
 			return null;
 		}
 
-		return energyRatio(adapter, ["bouncy-circle"], [mass], g, 0, state.initialEnergy);
+		return bounceEnergy(adapter, state, "bouncy-circle", g, 0, startY);
 	},
 };
 
 export const FloorBounceScenario: Scenario = {
 	name: "Floor Bounce",
-	help: "Tracks the ratio of current to initial energy for a ball bouncing on a floor.",
+	help: "Tracks the ratio of current to initial energy for a ball bouncing on a floor. All engines use the same free-flight estimate: add m·g·vy·dt/2 (downward positive) to remove the half-step gravity offset. Impacts can still introduce error. CSV includes unadjusted energy.",
 	viewY: { top: -1.5, bottom: 11.5 },
-	metricLabel: "Energy / E0",
-	tracksEnergy: true,
+	...bounceMetric,
 	setup(adapter: PhysicsEngineAdapter) {
 		adapter.clear();
 		adapter.setGravity(0, 10);
@@ -317,13 +335,9 @@ export const FloorBounceScenario: Scenario = {
 	},
 	getMetric(adapter, state) {
 		const g = 10;
-		const mass = 1.0;
 		const startY = 0;
 		const yContact = 10 - 0.5 - 0.5;
-		if (state.initialEnergy === undefined) {
-			state.initialEnergy = mass * g * (yContact - startY);
-		}
-		return energyRatio(adapter, ["ball"], [mass], g, yContact, state.initialEnergy);
+		return bounceEnergy(adapter, state, "ball", g, yContact, startY);
 	},
 };
 

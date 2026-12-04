@@ -2,11 +2,29 @@
 
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
+Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
+
 ## Why Gearbox2D?
 
 1.  **Web-First Performance**: Zero-copy memory sharing between WASM and JavaScript via shared buffers.
 2.  **Authoritative Synchronization**: Designed for real-time multiplayer with stable state injection.
 3.  **Integrated AI**: Native grid A* and hierarchical pathfinding with batched, time-sliced requests.
+
+## Refreshing homepage benchmarks
+
+Install dependencies and run `npx playwright install chromium` once (or set `CHROME_BIN` to a Chrome executable).
+Build the current release WASM with `npm run build:cpp`, then run `npm run bench:homepage` on an idle reference machine.
+Review and commit `site/public/measurements.json`. Vite serves it automatically; rebuild and deploy the site as usual.
+
+The runner uses the live benchmark scenarios in headless Chromium, single-threaded with KRB, at 60 steps per simulated second.
+It discards one warm-up per scene and records five runs. Sleep is sampled every six steps and bounce energy every step, including time zero.
+For the two single-ball bounce tests, all engines report a discrete free-flight energy estimate.
+With downward-positive velocity, add `m g vy dt / 2` to kinetic plus potential energy before dividing by the initial energy.
+This cancels the half-step offset for constant-gravity, velocity-first integration. It is not an exact impact model
+or a universal correction for other integrators. The live CSV also includes the conventional unadjusted ratio.
+The homepage plots signed deviation in parts per million and reports the largest absolute deviation, not cumulative loss.
+
+Timing samples cover consecutive blocks of twelve steps, excluding setup and rendering. Compare timings on the same machine and browser.
 
 ## Getting Started
 

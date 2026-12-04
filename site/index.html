@@ -300,6 +300,7 @@
 			}
 
 			pre {
+				overflow-x: auto;
 				margin: 0;
 				color: #c9d1d9;
 			}
@@ -386,6 +387,7 @@
 				}
 			}
 		</style>
+		<link rel="stylesheet" href="./home.css" />
 	</head>
 	<body>
 		<header>
@@ -393,51 +395,22 @@
 			<div class="container">
 				<div class="hero-title">
 					<img class="hero-logo" src="/logo-mark.svg" alt="" aria-hidden="true" />
-					<h1>Gearbox2D</h1>
+					<h1>Gearbox2D<sup>™</sup></h1>
 				</div>
-				<p>Web-First Physics & AI Engine powered by WebAssembly</p>
+				<p>2D physics and navigation for web games, powered by WebAssembly.</p>
+				<div class="install">
+					<code>npm install gearbox2d</code> <button id="copy-install" aria-live="polite">Copy</button>
+				</div>
 				<div class="cta-buttons">
-					<a href="documentation.html">API Documentation</a>
-					<a href="showcase.html" class="secondary">View Examples</a>
-					<a href="benchmarks.html">Benchmarks</a>
-					<a href="https://github.com/JSideris/Gearbox2D">GitHub Repo</a>
+					<a href="#get-started">Get started</a><a class="secondary" href="showcase.html">Explore examples</a>
 				</div>
+				<nav aria-label="Project">
+					<a href="https://github.com/JSideris/Gearbox2D">GitHub</a
+					><a href="https://www.npmjs.com/package/gearbox2d">npm</a><a href="#performance">Benchmarks</a
+					><a href="documentation.html">Documentation</a>
+				</nav>
 			</div>
 		</header>
-
-		<section id="features">
-			<h2>Engine DNA</h2>
-			<div class="features">
-				<div>
-					<h3>Web-First Core</h3>
-					<p>
-						C++ core compiled to WASM. Engineered for zero-copy memory sharing with TypeScript, eliminating
-						the JS-bridge bottleneck for massive object counts.
-					</p>
-				</div>
-				<div>
-					<h3>Server Sync Stability</h3>
-					<p>
-						Designed for authoritative server architectures. High stability during real-time state
-						injections, perfect for multiplayer rollback and state sync.
-					</p>
-				</div>
-				<div>
-					<h3>AI & Pathfinding</h3>
-					<p>
-						Queue grid A* or hierarchical path requests for many agents and run them in one WASM call per
-						tick.
-					</p>
-				</div>
-				<div>
-					<h3>Data-Oriented Design</h3>
-					<p>
-						Contiguous memory layouts and BVH spatial partitioning ensure maximum cache hits and
-						sub-millisecond query times.
-					</p>
-				</div>
-			</div>
-		</section>
 
 		<section id="demo" class="demo">
 			<h2>See Gearbox2D in motion</h2>
@@ -477,6 +450,60 @@
 			</p>
 		</section>
 
+		<section id="features">
+			<h2>Engine DNA</h2>
+			<div class="features">
+				<div>
+					<h3><a href="documentation.html#architecture-wasm-memory">Web-native performance →</a></h3>
+					<p>
+						Use a TypeScript API to access simulation data directly in WebAssembly memory. The C++ core uses
+						SIMD for parallel arithmetic.
+					</p>
+				</div>
+				<div>
+					<h3><a href="benchmarks.html?scenario=floor-bounce">Collision fidelity →</a></h3>
+					<p>
+						Follow a bouncing ball through repeated impacts. Compare how different engines preserve its energy.
+					</p>
+				</div>
+				<div>
+					<h3><a href="documentation.html#joints-overview">Mechanical systems →</a></h3>
+					<p>
+						Build suspension, drivetrains and articulated characters with springs, hinges, motors and gears.
+					</p>
+				</div>
+				<div>
+					<h3><a href="documentation.html#editable-terrain">Editable terrain →</a></h3>
+					<p>
+						Change collision terrain while the simulation runs. Dig tunnels, carve craters or build new
+						ground.
+					</p>
+				</div>
+				<div>
+					<h3><a href="documentation.html#navigation">Integrated navigation →</a></h3>
+					<p>Queue grid A* or hierarchical paths for many agents and spread the work across ticks.</p>
+				</div>
+				<div>
+					<h3><a href="documentation.html#interaction-queries">Spatial queries →</a></h3>
+					<p>
+						Pick objects, cast rays and search areas. Batch queries to reduce calls across the WebAssembly
+						boundary.
+					</p>
+				</div>
+			</div>
+		</section>
+		<section id="performance">
+			<h2>Performance &amp; fidelity</h2>
+			<p>
+				How quickly do stacks settle? Does a bouncing ball keep its energy? What does a crowded scene cost per
+				step?
+			</p>
+			<p>Run any benchmark below to compare Gearbox2D with Box2D on your device.</p>
+			<div id="plots"></div>
+			<p id="conditions"></p>
+			<div class="cta-buttons"><a href="benchmarks.html">Run live benchmarks</a></div>
+		</section>
+		<script type="module" src="./home.js"></script>
 		<section id="games" aria-labelledby="games-title">
 			<h2 id="games-title">Games Made With Gearbox2D</h2>
 			<div class="games">
@@ -489,13 +516,18 @@
 				<a href="https://fruit-merge.jsideris.com/">
 					<img src="./games/fruit.webp" width="640" height="480" loading="lazy" alt="" />
 					<h3>Fruit Merge</h3>
-					<p>Drop matching fruit together, set off chain reactions and grow a watermelon before the basket overflows.</p>
+					<p>
+						Drop matching fruit together, set off chain reactions and grow a watermelon before the basket
+						overflows.
+					</p>
 					<span>Play game ↗</span>
 				</a>
 				<a href="https://tower-defense.jsideris.com/">
 					<img src="./games/crownwatch.webp" width="640" height="480" loading="lazy" alt="" />
 					<h3>Crownwatch</h3>
-					<p>Defend ten realms with towers and walls. Watch enemies change course as you reshape their paths.</p>
+					<p>
+						Defend ten realms with towers and walls. Watch enemies change course as you reshape their paths.
+					</p>
 					<span>Play game ↗</span>
 				</a>
 			</div>
@@ -702,8 +734,9 @@
 		<section id="get-started">
 			<h2>Ready to build?</h2>
 			<p>
-				Integration is simple and unopinionated. Start building high-performance physics simulations with a
-				developer experience that prioritizes clarity and speed.
+				Install <a href="https://www.npmjs.com/package/gearbox2d">Gearbox2D from npm</a> with
+				<code>npm install gearbox2d</code>. Initialize WebAssembly once, create a world and step it at a fixed
+				interval.
 			</p>
 			<div class="code-snippet">
 				<pre><span class="keyword">import</span> gearbox <span class="keyword">from</span> <span class="string">'gearbox2d'</span>;
@@ -750,24 +783,8 @@
 <span class="function">start</span>();</pre>
 			</div>
 			<div class="cta-buttons">
-				<a href="documentation.html#api-reference" class="secondary">View API Reference</a>
-				<a href="documentation.html#installation">npm install gearbox2d</a>
-			</div>
-		</section>
-
-		<section id="performance">
-			<h2>Engine Specs</h2>
-			<p>Optimized for modern browser environments with SharedArrayBuffer and multi-threaded potential.</p>
-			<div class="cta-buttons" style="margin-top: 20px">
-				<a href="benchmarks.html" class="secondary">View Live Benchmarks <i class="fas fa-chart-line"></i></a>
-			</div>
-		</section>
-
-		<section id="contribute">
-			<h2>Open Source Core</h2>
-			<p>Gearbox2D is community-driven. Explore the source and contribute to the physics revolution.</p>
-			<div class="cta-buttons">
-				<a href="https://github.com/JSideris/Gearbox2D">Repository</a>
+				<a href="documentation.html#first-simulation" class="secondary">First simulation</a>
+				<a href="documentation.html#installation">Installation guide</a>
 			</div>
 		</section>
 
@@ -792,7 +809,9 @@
 				<p>
 					<a href="#features">Features</a> | <a href="benchmarks.html">Benchmarks</a> |
 					<a href="blog.html">Blog</a> | <a href="https://github.com/JSideris/Gearbox2D">GitHub</a> |
-					<a href="https://npmjs.com/package/gearbox2d">npm</a>
+					<a href="https://www.npmjs.com/package/gearbox2d">npm</a> |
+					<a href="https://github.com/JSideris/Gearbox2D/blob/master/LICENSE">ISC License</a> |
+					<a href="https://github.com/JSideris/Gearbox2D/blob/master/TRADEMARKS.md">Trademarks</a>
 				</p>
 			</div>
 		</footer>
