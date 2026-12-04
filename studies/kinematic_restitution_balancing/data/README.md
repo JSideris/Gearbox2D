@@ -1,6 +1,6 @@
 # KRB measurements for the Gearbox2D 1.0.0 candidate
 
-The December 4, 2026 rerun uses engine and website sources at [0837a08](https://github.com/JSideris/Gearbox2D/tree/0837a08738ad6fa11941e34bf8633ceeb60915af). The public snapshot omits private studies and a source comment. Package metadata and study files changed for this candidate. No experimental PGS changes enter these measurements. The revision identifies the engine independently of any release tag.
+The December 4, 2026 rerun uses engine and website sources at [0837a08](https://github.com/JSideris/Gearbox2D/tree/0837a08738ad6fa11941e34bf8633ceeb60915af). The public snapshot omits private studies and a source comment. Package metadata and study files changed for this candidate. No experimental solver changes enter these measurements. The revision identifies the engine independently of any release tag.
 
 ## Reading the traces
 

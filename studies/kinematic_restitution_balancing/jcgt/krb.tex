@@ -54,7 +54,7 @@ For penetration $d$, slop $s$, correction cap $L$, factor $\beta$ and $N$ positi
 \[
  h=\min(L,\max(0,d-s-b\Delta t))\,[1-(1-\beta)^N].
 \]
-The bracket sums repeated fractional corrections of an isolated error. Using $b$ avoids an implicit solve and can underestimate remaining overlap when $w<b$. Caps and neighboring constraints can further change realized travel. A speculative gap has $h=0$. A non-bouncing contact has no launch to reduce.
+The bracket sums repeated fractional corrections of an isolated error. Using $b$ avoids an implicit solve and can underestimate remaining overlap when $w<b$. The cap is applied to the total before the geometric factor, which is approximate for capped or coupled cases. Caps and neighboring constraints can further change realized travel. A speculative gap has $h=0$. A non-bouncing contact has no launch to reduce.
 
 \subsection{Distance joints}
 For signed length error $C$ (current minus target), set $q=\beta C/\Delta t$. A positive error requests inward travel, hence the opposite work sign. The signed bias added to measured relative speed is
@@ -113,7 +113,7 @@ bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn
 During the velocity solve, $-\mathrm{forceVn}$ is folded into \texttt{bias} so \texttt{relative\_vn} is not double-corrected.
 
 \section{Evaluation}
-We tested the Gearbox2D 1.0.0 candidate using the engine revision identified in the supplement. Dataset A toggles the full KRB compile switch. This comparison cannot separate the two components. Native runs use 60 steps/s, eight velocity and three position iterations, $\beta=0.2$, slop 0.016, elastic contacts, no friction or damping, and sleep disabled. We report translational plus rotational kinetic energy and gravitational potential divided by the initial total. Potential references are fixed within each scene. Changing the reference changes the ratio. Each trajectory is one initial condition. Windows below are disjoint and exclude their right endpoint.
+We tested Gearbox2D 1.0.0 using the engine revision identified in the supplement; its engine sources are identical to the v1.0.0 sources. Dataset A toggles the full KRB compile switch. This comparison cannot separate the two components. The disabled build keeps Gearbox2D's support rule (no bounce when the launch speed is at most one gravity step) and its wake gates. Native runs use 60 steps/s, eight velocity and three position iterations, $\beta=0.2$, slop 0.016, threshold 0.01, cap $L=0.2$, elastic contacts, no friction or damping, and sleep disabled. We report translational plus rotational kinetic energy and gravitational potential divided by the initial total. Potential references are fixed within each scene. Changing the reference changes the ratio. Each trajectory is one initial condition. Windows below are disjoint and exclude their right endpoint.
 
 \subsection{A. Matched engine runs}
 \begin{center}
@@ -151,15 +151,17 @@ At 600 s the floor and cradle ratios respectively are 6.60555 and 0.22065 for Bo
 With KRB enabled we logged every 10 s through 28,800 s. The cradle ends at 1.06281 with samples from 0.940736 to 1.08228. The enclosure ends at 1.05064 with samples from 0.658529 to 1.32679. Its first and last 600 s means are 1.00632 and 0.97564. The figure averages 60 s for the cradle and 600 s for the enclosure. Sparse periodic samples can miss excursions and alias oscillations. No disabled eight-hour control was run.
 
 \subsection{D. Native cost}
-On an Intel Core i9-9900KF with optimized GCC builds we timed three repeats per scene per build, each with 100 warmup and 1,000 measured steps. Mean microseconds per step across repeats were 26.40 enabled versus 24.77 disabled for the cradle and 294.25 versus 281.72 for the large stack. Individual enabled stack means ranged from 274.76 to 331.70. We ran the enabled build first. These short whole-scene timings include scheduling noise and changes in solver workload. In particular, escape shortens contact processing in the disabled enclosure. We cannot infer isolated arithmetic overhead or browser performance.
+On an Intel Core i9-9900KF with optimized GCC builds we timed three repeats per scene per build, each with 100 warmup and 1,000 measured steps. Mean microseconds per step across repeats were 26.40 enabled versus 24.77 disabled for the cradle and 294.25 versus 281.72 for the large stack. Individual enabled stack means ranged from 274.76 to 331.70. We ran the enabled build first. These short whole-scene timings include scheduling noise and changes in solver workload. The enclosure is omitted from timing because the disabled build escapes. We cannot infer isolated arithmetic overhead or browser performance.
 
 \section{Limits and counterexamples}
-In a deliberately overlapped control a stationary 1 kg ball begins 60 mm inside a floor under gravity of 10 m/s$^2$, with zero restitution. The first repair raises it by 21.473 mm, as predicted by $(0.060-0.016)(1-0.8^3)$. It ends the step at rest with 0.21473 J more potential energy in both builds. This isolates geometric work in an inconsistent starting configuration.
+Both controls use zero restitution, so their traces are identical with KRB on and off: KRB adjusts only bouncing contacts here. They bound what the method does not address.
+
+In a deliberately overlapped control a stationary 1 kg ball begins 60 mm inside a floor under gravity of 10 m/s$^2$, with zero restitution. The first repair raises it by 21.47 mm, as predicted by $(0.060-0.016)(1-0.8^3)$. It ends the step at rest with 0.21473 J more potential energy in both builds. This isolates geometric work in an inconsistent starting configuration.
 
 A second control needs no initial floor overlap. Three touching frictionless boxes of mass 200, 1 and 1 kg from top to bottom fall 0.2 m onto a fixed floor with zero restitution. At step 34 both builds exceed release energy by 2,121.14 J, including rotational motion. This violates the passive release budget. The switch alone cannot prevent it. The trace does not isolate which operation supplies the excess.
 
 \section{Conclusion}
-In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them.
+In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them. KRB is enabled by default in the Gearbox2D 1.0.0 engine source, available at \url{https://gearbox2d.com}.
 \small
 \bibliographystyle{jcgt}
 \bibliography{krb}
@@ -168,7 +170,7 @@ In these elastic tests the local estimates substantially reduce observed energy 
 \section*{Index of Supplemental Materials}
 \small
 {\raggedright
-The supplement contains raw A--D and control traces, figures, plotting scripts, pseudocode, capture programs and reproduction instructions. Use the engine at revision \path{0837a08738ad6fa11941e34bf8633ceeb60915af} of \url{https://github.com/JSideris/Gearbox2D} with the supplied study files.
+The supplement contains A--C and control traces, per-repeat D timing summaries, figures, plotting scripts, pseudocode, capture programs and reproduction instructions, in the folders \texttt{data/\{dataset-a,dataset-b,dataset-c,controls,timing\}}, \texttt{listings}, \texttt{capture}, \texttt{plots} and \texttt{figures}. Use the engine at revision \path{0837a08738ad6fa11941e34bf8633ceeb60915af} of \url{https://github.com/JSideris/Gearbox2D} with the supplied study files.
 \par}
 
 
