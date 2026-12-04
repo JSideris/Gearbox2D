@@ -151,7 +151,7 @@ At 600 s the floor and cradle ratios respectively are 6.60555 and 0.22065 for Bo
 With KRB enabled we logged every 10 s through 28,800 s. The cradle ends at 1.06281 with samples from 0.940736 to 1.08228. The enclosure ends at 1.05064 with samples from 0.658529 to 1.32679. Its first and last 600 s means are 1.00632 and 0.97564. The figure averages 60 s for the cradle and 600 s for the enclosure. Sparse periodic samples can miss excursions and alias oscillations. No disabled eight-hour control was run.
 
 \subsection{D. Native cost}
-On an Intel Core i9-9900KF with optimized GCC builds we timed three repeats per scene per build, each with 100 warmup and 1,000 measured steps. Mean microseconds per step across repeats were 26.40 enabled versus 24.77 disabled for the cradle and 294.25 versus 281.72 for the large stack. Individual enabled stack means ranged from 274.76 to 331.70. We ran the enabled build first. These short whole-scene timings include scheduling noise and changes in solver workload. The enclosure is omitted from timing because the disabled build escapes. We cannot infer isolated arithmetic overhead or browser performance.
+On an Intel Core i9-9900KF with optimized GCC builds we timed three repeats per scene per build, each with 100 warmup and 1,000 measured steps. Mean microseconds per step across repeats were 26.40 enabled versus 24.77 disabled for the cradle and 294.25 versus 281.72 for the large stack. Individual enabled stack means ranged from 274.76 to 331.70. We ran the enabled build first. These short whole-scene timings include scheduling noise and changes in solver workload. The enclosure is omitted from the reported timings because the disabled build escapes. We cannot infer isolated arithmetic overhead or browser performance.
 
 \section{Limits and counterexamples}
 Both controls use zero restitution, so their traces are identical with KRB on and off: KRB adjusts only bouncing contacts here. They bound what the method does not address.
@@ -161,7 +161,7 @@ In a deliberately overlapped control a stationary 1 kg ball begins 60 mm inside 
 A second control needs no initial floor overlap. Three touching frictionless boxes of mass 200, 1 and 1 kg from top to bottom fall 0.2 m onto a fixed floor with zero restitution. At step 34 both builds exceed release energy by 2,121.14 J, including rotational motion. This violates the passive release budget. The switch alone cannot prevent it. The trace does not isolate which operation supplies the excess.
 
 \section{Conclusion}
-In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them. KRB is enabled by default in the Gearbox2D 1.0.0 engine source, available at \url{https://gearbox2d.com}.
+In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them. KRB is enabled by default in the Gearbox2D 1.0.0 engine source (\url{https://gearbox2d.com}).
 \small
 \bibliographystyle{jcgt}
 \bibliography{krb}
