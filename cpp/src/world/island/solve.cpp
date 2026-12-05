@@ -232,6 +232,9 @@ void World::_solveIslandVelocity(Island& island, float dt, int substepIndex, std
             continue;
         }
 
+        // A persistent feature can become frictionless (e.g. a speculative
+        // contact). Discard stale shear before either solver path applies it.
+        if (c->staticFriction <= 0.0f) c->frictionImpulse = 0.0f;
         c->cachedFrictionImpulse = c->frictionImpulse;
         if (c->normalImpulse != 0 || c->frictionImpulse != 0) {
             Vec2 impulse = c->normal * c->normalImpulse + c->tangent * c->frictionImpulse;

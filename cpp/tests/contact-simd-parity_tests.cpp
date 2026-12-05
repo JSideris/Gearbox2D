@@ -355,3 +355,78 @@ TEST(ContactSimdParity, FieldDrivenImpactMatchesScalarAcrossLanes) {
 		expectPreSolveNear(expected[lane], capturePreSolve(contacts[lane]), lane);
 	}
 }
+
+TEST(ContactFriction, CachedShearRequiresFrictionOnTheCurrentStep) {
+	for (bool separate : {false, true}) {
+		SCOPED_TRACE(separate);
+		World world;
+		configureContactWorld(world);
+		world.setGravity(0, 10);
+		auto floor = makeBoxOptions(0, 1, 0, ObjectType::FIXED_OBJECT);
+		auto slider = makeBoxOptions(0, .001f, 1, ObjectType::DYNAMIC_OBJECT);
+		floor.properties["width"] = 100.f;
+		for (auto* options : {&floor, &slider}) {
+			options->properties["sFriction"] = .8f;
+			options->properties["kFriction"] = .5f;
+			options->properties["restitution"] = 0.f;
+			options->properties["linearDamping"] = 0.f;
+			options->properties["angularDamping"] = 0.f;
+		}
+		world.createBody(1, floor);
+		world.createBody(2, slider);
+		Body* body = world.getBody(2);
+		body->setVelocityInternal(Vec2(20, 0));
+		world.step();
+		const float slidingSpeed = body->getVelocityX();
+		ASSERT_LT(slidingSpeed, 20.f);
+
+		// Retain the same features. A separated, approaching contact can
+		// stop normal motion, but cannot reuse the prior sliding impulse.
+		if (!separate) world.setHasFriction(false);
+		body->setRotation(0);
+		body->setPosition(Vec2(body->getX(), separate ? -.001f : .001f));
+		body->setVelocityInternal(Vec2(slidingSpeed, 1));
+		world.step();
+		EXPECT_LT(body->getVelocityY(), .1f);
+		EXPECT_NEAR(body->getVelocityX(), slidingSpeed, 1e-5f);
+
+		world.setHasFriction(true);
+		body->setRotation(0);
+		body->setPosition(Vec2(body->getX(), .001f));
+		body->setVelocityInternal(Vec2(slidingSpeed, 1));
+		world.step();
+		EXPECT_LT(body->getVelocityX(), slidingSpeed);
+	}
+}
+
+TEST(ContactSimdParity, SpeculativeSlideIsIndependentOfNeighborFriction) {
+	for (bool mixed : {false, true}) {
+		World world;
+		configureContactWorld(world);
+		ContactConstraint contacts[4];
+		ContactConstraint* batch[4];
+		SolverData a[4]{}, b[4]{};
+		for (int i = 0; i < 4; ++i) {
+			world.createBody(2 * i + 1, makeBoxOptions(0, 0, 1, ObjectType::DYNAMIC_OBJECT));
+			world.createBody(2 * i + 2, makeBoxOptions(0, 1, 0, ObjectType::FIXED_OBJECT));
+			const float depth = mixed && i == 1 ? .001f : -.001f;
+			auto& c = contacts[i];
+			c = makeContact(world.getBody(2 * i + 1), world.getBody(2 * i + 2), depth, 0, .8f, .5f);
+			c.point = Vec2(0, .5f);
+			c.a->setVelocityInternal(Vec2(2, 1));
+			batch[i] = &c;
+		}
+		ContactConstraint::preSolveSIMD(batch, kDt, true, true, true);
+		for (int i = 0; i < 4; ++i) {
+			auto& c = contacts[i];
+			a[i] = c.a->getSolverData();
+			b[i] = c.b->getSolverData();
+			c.context.a = &a[i];
+			c.context.b = &b[i];
+		}
+		ContactConstraint::solveFastSIMD(batch);
+		EXPECT_FLOAT_EQ(a[0].v.x, 2.f);
+		EXPECT_LT(a[0].v.y, 1.f);
+		if (mixed) EXPECT_LT(a[1].v.x, 2.f);
+	}
+}
