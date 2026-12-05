@@ -1,5 +1,7 @@
 # Gearbox2D - High-Speed 2D Physics Engine
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869863.svg)](https://doi.org/10.5281/zenodo.24869863)
+
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
@@ -99,6 +101,10 @@ make log-energy GEARBOX_DISABLE_KRB=1
 ```
 
 `make log-energy` writes `logEnergy` (KRB on) or `logEnergy-nokrb` (flag set). It does not run the gtest suite. In standard builds, each world starts with KRB enabled. For a runtime comparison in the same build, call `world.setHasKrb(false)` on the comparison world. The no-KRB test binary skips KRB energy gtests; full test green is required on the default build only.
+
+## Citing
+
+If you use Gearbox2D, please cite it. See [CITATION.cff](CITATION.cff) for citation metadata. The software DOI is [10.5281/zenodo.24869863](https://doi.org/10.5281/zenodo.24869863); this concept DOI always resolves to the latest archived version.
 
 ## License
 
