@@ -12,6 +12,43 @@ Body* addBody(World& world, int id, float x, float mass = 1) {
     return world.getBodyAtIndex(world.createBody(id, options));
 }
 
+TEST(QueuedForces, LastOneWholeStepWhileImpulsesFireOnce) {
+    for (int steps : {1, 2, 4, 8}) {
+        SCOPED_TRACE(steps);
+        World world;
+        world.setGravity(0, 0);
+        world.setTimeStep(.125f);
+        world.setVelocitySubSteps(steps);
+        auto* body = addBody(world, 1, 0);
+        emscripten_val fixture;
+        fixture.properties["shape"] = (int)ObjectShape::BOX;
+        fixture.properties["width"] = 1.f;
+        fixture.properties["height"] = 1.f;
+        world.createFixture(1, 0, fixture);
+        ASSERT_GT(body->getInverseInertia(), 0);
+        body->sleep();
+        world.createForceField({false, -10, -10, 10, 10, 8, 0});
+
+        // Queue the same inputs as the JS wrapper. At unit mass the field
+        // adds 1 m/s each tick, and the queued force adds (1, -1) this tick.
+        auto& data = world.liveBodyFloatData;
+        data[GET_BODY_FDATA_INDEX(0, BODY_FDATA_NFX)] = 8;
+        data[GET_BODY_FDATA_INDEX(0, BODY_FDATA_NFY)] = -8;
+        data[GET_BODY_FDATA_INDEX(0, BODY_FDATA_NIY)] = 2;
+        data[GET_BODY_FDATA_INDEX(0, BODY_FDATA_NIA)] = .5f;
+
+        world.step();
+        EXPECT_FLOAT_EQ(body->getVelocityX(), 2);
+        EXPECT_FLOAT_EQ(body->getVelocityY(), 1);
+        EXPECT_FLOAT_EQ(body->getAngularVelocity(), .5f * body->getInverseInertia());
+
+        world.step();
+        EXPECT_FLOAT_EQ(body->getVelocityX(), 3);
+        EXPECT_FLOAT_EQ(body->getVelocityY(), 1);
+        EXPECT_FLOAT_EQ(body->getAngularVelocity(), .5f * body->getInverseInertia());
+    }
+}
+
 TEST(ForceFields, ForceDurationAndMassAcrossSubsteps) {
     for (int steps : {1, 4}) {
         World world;

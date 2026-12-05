@@ -129,10 +129,21 @@ void World::step() {
         }
     }
 
+    // Integration consumes the shared force queue each substep. Save only
+    // caller forces, before fields, buoyancy and drag add their sampled loads.
+    struct QueuedForce { int index; float x, y; };
+    std::vector<QueuedForce> stepForces;
+
     // Clear collision flags on all bodies and fixtures
     for (int i = 0; i < (int)bodiesList.size(); ++i) {
         liveBodyIntData[GET_BODY_IDATA_INDEX(i, BODY_IDATA_FLAGS)] &= ~(HAS_AABB_COLLISION | HAS_PHYSICAL_COLLISION);
         
+        if (velocitySubSteps > 1) {
+            const float x = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFX)];
+            const float y = liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_NFY)];
+            if (x != 0 || y != 0) stepForces.push_back({i, x, y});
+        }
+
         // Reset forces and accumulated impulses from the previous frame
         liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_FX)] = 0;
         liveBodyFloatData[GET_BODY_FDATA_INDEX(i, BODY_FDATA_FY)] = 0;
@@ -157,6 +168,13 @@ void World::step() {
     const bool centeredRound = _hasOnlyCenteredRoundFixtures();
     // Apply position integration per substep as well
     for (int i = 0; i < velocitySubSteps; ++i) {
+        // The first substep already has the queued forces. Impulses fire once.
+        if (i > 0) {
+            for (const auto& force : stepForces) {
+                liveBodyFloatData[GET_BODY_FDATA_INDEX(force.index, BODY_FDATA_NFX)] += force.x;
+                liveBodyFloatData[GET_BODY_FDATA_INDEX(force.index, BODY_FDATA_NFY)] += force.y;
+            }
+        }
         _doIntegrateVelocitiesSubStep(subStepDt);
         // JS writes velocity straight into the body buffer, and impulses land
         // during the integrate above. The broadphase reads the boxes, so they
