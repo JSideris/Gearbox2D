@@ -16,7 +16,7 @@
     "test:ts": "jest --config jest.config.js",
     "test:cpp": "make test -B",
     "test": "npm run test:cpp && npm run test:ts",
-    "test:wasm": "node scripts/heap-growth-test.mjs && node scripts/spatial-query-wasm-test.mjs && node scripts/spring-runtime-wasm-test.mjs && node scripts/mass-runtime-wasm-test.mjs && node scripts/motorcycle-load-wasm-test.mjs && node scripts/homebound-wasm-test.mjs && node scripts/clockwork-wasm-test.mjs && node scripts/passive-joint-energy-wasm-test.mjs && node scripts/gnome-omega-wasm-test.mjs && node scripts/terrain-wasm-test.mjs && node scripts/force-field-wasm-test.mjs && node scripts/aerodynamics-wasm-test.mjs && node scripts/buoyancy-wasm-test.mjs && node scripts/machine-wasm-test.mjs",
+    "test:wasm": "node scripts/sleep-order-wasm-test.mjs && node scripts/heap-growth-test.mjs && node scripts/spatial-query-wasm-test.mjs && node scripts/spring-runtime-wasm-test.mjs && node scripts/mass-runtime-wasm-test.mjs && node scripts/motorcycle-load-wasm-test.mjs && node scripts/homebound-wasm-test.mjs && node scripts/clockwork-wasm-test.mjs && node scripts/passive-joint-energy-wasm-test.mjs && node scripts/gnome-omega-wasm-test.mjs && node scripts/terrain-wasm-test.mjs && node scripts/force-field-wasm-test.mjs && node scripts/aerodynamics-wasm-test.mjs && node scripts/buoyancy-wasm-test.mjs && node scripts/machine-wasm-test.mjs",
     "test:wasm:nav": "node scripts/nav-parity-test.mjs",
     "bench:buoyancy": "node scripts/buoyancy-bench.mjs",
     "bench:queries": "make bench-queries -B && node scripts/query-bench.mjs",

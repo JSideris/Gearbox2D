@@ -284,15 +284,13 @@ static void trySynthesizeFixturePair(
     }
 }
 
-static void expandSleepingImpactChain(
+static std::vector<Body*> expandSleepingImpactChain(
     CollisionSolver& collisionSolver,
     const std::vector<Fixture*>& fixturesList,
     const std::vector<Body*>& bodiesList,
     const std::unordered_map<std::pair<int, int>, int, PairHash, PairEqual>& bodyContactCounts,
-    float dt,
-    std::unordered_set<Body*>& floodSet) {
-    floodSet.clear();
-
+    float dt) {
+    std::unordered_set<Body*> floodSet;
     std::vector<Body*> bfsStack;
     for (const CollisionInfo& col : collisionSolver.collisions) {
         Fixture* fA = fixturesList[col.indexA];
@@ -333,7 +331,7 @@ static void expandSleepingImpactChain(
     }
 
     if (floodSet.empty()) {
-        return;
+        return {};
     }
 
     while (!bfsStack.empty()) {
@@ -381,7 +379,13 @@ static void expandSleepingImpactChain(
         }
     }
 
-    for (Body* b : floodSet) {
+    // Pointer hashes depend on unrelated allocations. Use the same world order
+    // for waking, synthesizing contacts and traversing the resulting island.
+    std::vector<Body*> flooded(floodSet.begin(), floodSet.end());
+    std::sort(flooded.begin(), flooded.end(), [](const Body* a, const Body* b) {
+        return a->worldIndex < b->worldIndex;
+    });
+    for (Body* b : flooded) {
         if (b && b->isSleeping && b->type != ObjectType::FIXED_OBJECT) {
             b->wakeUp();
         }
@@ -390,12 +394,6 @@ static void expandSleepingImpactChain(
     std::unordered_set<std::pair<int, int>, PairHash, PairEqual> existingPairs;
     for (const CollisionInfo& col : collisionSolver.collisions) {
         existingPairs.insert(fixturePairKey(col.indexA, col.indexB));
-    }
-
-    std::vector<Body*> flooded;
-    flooded.reserve(floodSet.size());
-    for (Body* b : floodSet) {
-        flooded.push_back(b);
     }
 
     for (size_t i = 0; i < flooded.size(); ++i) {
@@ -452,6 +450,7 @@ static void expandSleepingImpactChain(
             }
         }
     }
+    return flooded;
 }
 
 static bool bodyHasOnlyFixedPendulumRods(Body* body) {
@@ -523,8 +522,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
     // 1. Generate all contact constraints first, so we can follow them in DFS
     contactConstraints.clear();
 
-    std::unordered_set<Body*> sleepingImpactFlood;
-    expandSleepingImpactChain(collisionSolver, fixturesList, bodiesList, bodyContactCounts, dt, sleepingImpactFlood);
+    const auto sleepingImpactFlood = expandSleepingImpactChain(
+        collisionSolver, fixturesList, bodiesList, bodyContactCounts, dt);
 
     for (auto& col : collisionSolver.collisions) {
         Fixture* fA = fixturesList[col.indexA];
