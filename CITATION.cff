@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+message: If you use Gearbox2D, please cite it using the metadata from this file.
+type: software
+title: Gearbox2D
+authors:
+  - family-names: Sideris
+    given-names: Joshua
+repository-code: "https://github.com/JSideris/Gearbox2D"
+url: "https://gearbox2d.com"
+abstract: >-
+  Gearbox2D is a web-first 2D physics engine engineered for the modern browser.
+  Built in C++ and compiled to WebAssembly, it provides a high-performance
+  rigid-body core with a TypeScript interface, zero-copy memory sharing with
+  JavaScript, authoritative state synchronization, and integrated grid and
+  hierarchical pathfinding. It includes Kinematic Restitution Balancing (KRB),
+  a method that accounts for velocity added by external forces during a step
+  and adjusts rebound speed for the displacement expected from position
+  correction.
+keywords:
+  - physics
+  - engine
+  - 2d
+  - webassembly
+  - typescript
+  - game
+  - simulation
+  - rigid body
+  - tool
+  - wasm
+  - kinematic restitution balancing
+doi: 10.5281/zenodo.24869863
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24869864
+    description: The version DOI for Gearbox2D 1.0.1
+license: ISC
+version: "1.0.1"
+date-released: 2026-12-05

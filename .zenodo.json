@@ -1,0 +1,25 @@
+{
+  "upload_type": "software",
+  "title": "Gearbox2D",
+  "creators": [
+    {
+      "name": "Sideris, Joshua"
+    }
+  ],
+  "description": "Gearbox2D is a web-first 2D physics engine engineered for the modern browser. Built in C++ and compiled to WebAssembly, it provides a high-performance rigid-body core with a TypeScript interface, zero-copy memory sharing with JavaScript, authoritative state synchronization, and integrated grid and hierarchical pathfinding. It includes Kinematic Restitution Balancing (KRB), a method that accounts for velocity added by external forces during a step and adjusts rebound speed for the displacement expected from position correction.",
+  "license": "ISC",
+  "keywords": [
+    "physics",
+    "engine",
+    "2d",
+    "webassembly",
+    "typescript",
+    "game",
+    "simulation",
+    "rigid body",
+    "tool",
+    "wasm",
+    "kinematic restitution balancing"
+  ],
+  "version": "1.0.1"
+}
