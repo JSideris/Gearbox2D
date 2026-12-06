@@ -210,6 +210,7 @@ private:
     std::vector<DistanceJoint*> distanceJoints;
     std::vector<SpringJoint*> springJoints;
     CollisionSolver collisionSolver;
+    std::vector<unsigned> broadPairCounts;
 
     float timeStep = 1.0f / 60.0f;
     Vec2 gravity = Vec2(0.0f, 0.0f);

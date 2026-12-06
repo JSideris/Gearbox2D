@@ -201,8 +201,11 @@ void World::_doIntegrateVelocitiesSubStep(float dt) {
     std::vector<DeferredGravity> deferredGravity;
     const float wakeWindow = 25.0f * dt + 1e-12f;
 
+    // Reset candidate counts in the existing per-substep traversal.
+    broadPairCounts.resize(bodiesList.size());
     auto prepareBody = [&](Body* body, auto sampleFields) {
         int bIdx = body->worldIndex;
+        broadPairCounts[bIdx] = 0;
         if (body->isSleeping && body->type != ObjectType::FIXED_OBJECT) {
             if (liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdx, BODY_FDATA_NIX)] != 0 || 
                 liveBodyFloatData[GET_BODY_FDATA_INDEX(bIdx, BODY_FDATA_NIY)] != 0 || 

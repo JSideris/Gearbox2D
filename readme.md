@@ -6,6 +6,13 @@ Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
 
+## Changes in 1.0.3
+
+- Isolated boxes can now clear a finite edge without receiving a speculative impulse when their swept projections rule out contact. Uncertain motion and competing constraints retain the existing response.
+- Scalar and SIMD resting KRB now measure the wake window in public timesteps. With multiple substeps, unrelated contacts could previously change overlap repair by changing SIMD batching.
+
+The public API is unchanged. Pin the engine version for deterministic replays.
+
 ## Changes in 1.0.2
 
 - Contacts that become frictionless now discard cached friction impulses. This prevents a sliding body from losing sideways speed while separated from a surface.

@@ -422,7 +422,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
         std::min(batch[1]->a->timeSinceWake, batch[1]->b->timeSinceWake),
         std::min(batch[2]->a->timeSinceWake, batch[2]->b->timeSinceWake),
         std::min(batch[3]->a->timeSinceWake, batch[3]->b->timeSinceWake));
-    V128 wakeWindowRest = v128_splat_f32(25.0f * dt + 1e-12f);
+    V128 wakeWindowRest = v128_splat_f32(supportedWakeWindow(*batch[0]));
     V128 recentlyWoke = v128_lt_f32(wakeAge, wakeWindowRest);
     V128 overlappingRest = v128_and(v128_and(v128_not(shouldBounce), depth_gt_zero), recentlyWoke);
     krbPositionScale = v128_select(overlappingRest, restScale, one_v);

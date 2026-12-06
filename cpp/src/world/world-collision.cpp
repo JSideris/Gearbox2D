@@ -1,3 +1,4 @@
+#include "box-sweep.h"
 #include "world.h"
 #include "body.h"
 #include "fixture.h"
@@ -19,12 +20,42 @@ void World::_doBroadPhase() {
 void World::_doNarrowPhase(float dt) {
     collisionSolver.clear();
 
+    if (bvh.collisionPairs.empty())
+        return;
+    // Only reject speculative manifolds whose free paths are predictable.
+    // Another candidate or a joint could redirect either moving body.
+    auto solvePair = [&](CollisionSolver& solver, Fixture* a, Fixture* b) {
+        auto first = solver.collisions.size();
+        if (!solver.solve(a->worldIndex, b->worldIndex, dt))
+            return false;
+        if (solver.collisions.size() == first || solver.collisions[first].penetrationDepth >= 0)
+            return true;
+        for (auto f : {a, b}) {
+            Body* x = f->body;
+            if (f->shape != ObjectShape::BOX || f->isSensor() || f->getLocalR() != 0 || aeroBodies.count(x) ||
+                buoyantBodies.count(x) || f->getLocalX() != 0 || f->getLocalY() != 0)
+                return true;
+            if (x->type != ObjectType::FIXED_OBJECT &&
+                (x->isSleeping || !x->joints.empty() || broadPairCounts[x->worldIndex] != 1))
+                return true;
+        }
+        if (!box_sweep::canBoundMotion(a->body, dt) || !box_sweep::canBoundMotion(b->body, dt))
+            return true;
+        if (!box_sweep::missesEntireStep(box_sweep::motion(a, dt), box_sweep::motion(b, dt)))
+            return true;
+        // Discard before pair registration, events and warm starting.
+        solver.collisions.resize(first);
+        return false;
+    };
     // Sequential pass for broadphase flags (very fast)
     for (auto& pair : bvh.collisionPairs) {
         Fixture* f1 = static_cast<Fixture*>(pair.first);
         Fixture* f2 = static_cast<Fixture*>(pair.second);
 
-        liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(f1->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
+        ++broadPairCounts[f1->body->worldIndex];
+        ++broadPairCounts[f2->body->worldIndex];
+        liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(f1->worldIndex, FIXTURE_IDATA_FLAGS)] |=
+            HAS_AABB_COLLISION;
         liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(f2->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
         liveBodyIntData[GET_BODY_IDATA_INDEX(f1->body->worldIndex, BODY_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
         liveBodyIntData[GET_BODY_IDATA_INDEX(f2->body->worldIndex, BODY_IDATA_FLAGS)] |= HAS_AABB_COLLISION;
@@ -58,7 +89,7 @@ void World::_doNarrowPhase(float dt) {
             int end = std::min(start + batchSize, pairCount);
             if (start >= end) continue;
 
-            threadPool->enqueueJob([this, i, start, end, dt]() {
+            threadPool->enqueueJob([this, i, start, end, dt, &solvePair]() {
                 auto& solver = mtSolvers[i]->solver;
                 for (int j = start; j < end; ) {
                     auto& pair = bvh.collisionPairs[j];
@@ -109,7 +140,7 @@ void World::_doNarrowPhase(float dt) {
                         }
                     }
 
-                    if (solver.solve(f1->worldIndex, f2->worldIndex, dt)) {
+                    if (solvePair(solver, f1, f2)) {
                         mtSolvers[i]->collisionPairs.insert({f1->id, f2->id});
                     }
                     j++;
@@ -193,7 +224,7 @@ void World::_doNarrowPhase(float dt) {
             }
         }
 
-        if (collisionSolver.solve(f1->worldIndex, f2->worldIndex, dt)) {
+        if (solvePair(collisionSolver, f1, f2)) {
             currentPairs.insert({f1->id, f2->id});
 
             liveFixtureIntData[GET_FIXTURE_IDATA_INDEX(f1->worldIndex, FIXTURE_IDATA_FLAGS)] |= HAS_PHYSICAL_COLLISION;
