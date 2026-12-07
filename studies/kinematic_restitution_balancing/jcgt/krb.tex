@@ -32,7 +32,7 @@ Kinematic Restitution Balancing (KRB) adjusts restitution and distance-joint bia
 \section{Introduction}
 A ball can return to a higher apex even when restitution is exactly one. Two details of the discrete update matter. A solver that samples closing speed after gravity acts may reflect a whole step of acceleration even when contact occurs earlier. A later geometric repair can also raise the ball while leaving its velocity unchanged. The first effect depends on impact timing. The second depends on actual displacement. Neither has a fixed sign in general.
 
-Sequential impulses \cite{Catto2005,Bender2014} allow a local change to the velocity target before iteration. Error feedback \cite{Baumgarte1972}, separate position correction \cite{Catto2014,Catto2024}, compliant constraints and temporal stepping \cite{Catto2011,PhysX2024}, and position-based methods \cite{Muller2007,Macklin2016} address related stabilization problems. KRB retains the existing velocity and position passes. Its contribution is a particular pair of inexpensive target estimates. Geometric integration \cite{Hairer2006} addresses a broader question of long-term structure preservation. We establish no such invariant here.
+Sequential impulses \cite{Catto2005,Bender2014} allow a local change to the velocity target before iteration. Error feedback \cite{Baumgarte1972}, separate position correction \cite{Catto2014,Catto2024}, compliant constraints and temporal stepping \cite{Catto2011,PhysX2024}, and position-based methods \cite{Muller2007,Macklin2016,Muller2020} address related stabilization problems. KRB retains the existing velocity and position passes. Component A, which subtracts a known force increment, is closely related to a gravity correction already used in Jolt Physics \cite{Jolt}. Our contribution is pairing it with a prediction of the gravitational work of position stabilization (Component B) and applying the same estimate to distance-joint bias. Geometric integration \cite{Hairer2006} addresses a broader question of long-term structure preservation. We establish no such invariant here.
 \section{Method}
 \subsection{Component A. Estimate closing speed}
 Let $\mathbf n$ point from A to B. Let $v_n$ be the relative point velocity of B minus A projected onto that normal, including angular motion. During integration save each body's linear increment $\mathbf f_i=\mathbf a_i\Delta t$ from gravity and applied force before damping. Define
@@ -40,7 +40,7 @@ Let $\mathbf n$ point from A to B. Let $v_n$ be the relative point velocity of B
  f_n=(\mathbf f_B-\mathbf f_A)\cdot\mathbf n,\qquad
  u=v_n-f_n,\qquad a_n=f_n/\Delta t.
 \]
-This changes the target while leaving forces in the simulated velocities. The estimate $u$ omits within-step impact timing, angular acceleration and any intervening changes such as damping. Even in free fall the exact incoming speed depends on when the surfaces meet.
+This changes the target while leaving forces in the simulated velocities. The subtraction is signed, so it applies whether the force increment increases or decreases closing speed. The estimate $u$ omits within-step impact timing, angular acceleration and any intervening changes such as damping. Even in free fall the exact incoming speed depends on when the surfaces meet.
 
 \subsection{Component B. Predict work}
 Consider a single mass moving normally against a fixed support under constant gravity. Moving it outward by $h$ changes potential by $-m a_n h$. For an elastic reflection, balancing that change against normal kinetic energy gives $m(w^2-u^2)/2=m a_n h$. The implemented extension uses relative acceleration and multiplies the corrected speed by restitution $e$,
@@ -113,7 +113,7 @@ bias = (v_bias_ideal > 0 ? v_bias_actual : -v_bias_actual) - forceVn
 During the velocity solve, $-\mathrm{forceVn}$ is folded into \texttt{bias} so \texttt{relative\_vn} is not double-corrected.
 
 \section{Evaluation}
-We tested Gearbox2D 1.0.0 using the engine revision identified in the supplement; its engine sources are identical to the v1.0.0 sources. Dataset A toggles the full KRB compile switch. This comparison cannot separate the two components. The disabled build keeps Gearbox2D's support rule (no bounce when the launch speed is at most one gravity step) and its wake gates. Native runs use 60 steps/s, eight velocity and three position iterations, $\beta=0.2$, slop 0.016, threshold 0.01, cap $L=0.2$, elastic contacts, no friction or damping, and sleep disabled. We report translational plus rotational kinetic energy and gravitational potential divided by the initial total. Potential references are fixed within each scene. Changing the reference changes the ratio. Each trajectory is one initial condition. Windows below are disjoint and exclude their right endpoint.
+We tested Gearbox2D 1.0.0 \cite{Gearbox2D} using the engine revision identified in the supplement; its engine sources are identical to the v1.0.0 sources. Dataset A toggles the full KRB compile switch. This comparison cannot separate the two components. The disabled build keeps Gearbox2D's support rule (no bounce when the launch speed is at most one gravity step) and its wake gates. Native runs use 60 steps/s, eight velocity and three position iterations, $\beta=0.2$, slop 0.016, threshold 0.01, cap $L=0.2$, elastic contacts, no friction or damping, and sleep disabled. We report translational plus rotational kinetic energy and gravitational potential divided by the initial total. Potential references are fixed within each scene. Changing the reference changes the ratio. Each trajectory is one initial condition. Windows below are disjoint and exclude their right endpoint.
 
 \subsection{A. Matched engine runs}
 \begin{center}
@@ -128,7 +128,7 @@ Single bob (control) & 0.127897 & 0.127893 \\
 \hline
 \end{tabular}
 \end{center}
-Figure~\ref{fig:ablation} uses one sample per second before averaging. On the floor, a 1 kg ball drops 9 m under $10$ m/s$^2$. At 600 s the ratio is 1.00990 with KRB and 6.53393 without it. A separate trace of every completed step with KRB spans 0.987655 to 1.01237. Its 60 s means span 0.999901 to 1.000138. The highest sampled center exceeds release by 0.213 mm. Integration phase affects instantaneous energy, so neither the endpoint nor a mean establishes exact conservation.
+Figure~\ref{fig:ablation} uses one sample per second before averaging. On the floor, a 1 kg ball drops 9 m under $10$ m/s$^2$. At 600 s the ratio is 1.00990 with KRB and 6.53393 without it. A separate trace of every completed step with KRB spans 0.987655 to 1.01237, so the maximum is about 1.2\% above release energy. Its 60 s means span 0.999901 to 1.000138, which measures drift over those windows, not exact conservation. The highest sampled center exceeds release by 0.213 mm. Integration phase affects instantaneous energy, so the endpoint does not establish exact conservation either.
 
 In the 3 m high enclosure under $400$ m/s$^2$, KRB keeps the ball inside for 600 s. The final ratio is 1.19576. One-second samples span 0.672885 to 1.32679 even though their 60 s means span only 0.989787 to 1.006166. Without KRB the last recorded ratio is 10.4118 at 2 s. Escape occurs at step 161. There is no energy sample at escape and no 600 s endpoint.
 
@@ -160,8 +160,11 @@ In a deliberately overlapped control a stationary 1 kg ball begins 60 mm inside 
 
 A second control needs no initial floor overlap. Three touching frictionless boxes of mass 200, 1 and 1 kg from top to bottom fall 0.2 m onto a fixed floor with zero restitution. At step 34 both builds exceed release energy by 2,121.14 J, including rotational motion. This violates the passive release budget. The switch alone cannot prevent it. The trace does not isolate which operation supplies the excess.
 
+\section{Discussion}
+We developed Component A independently; the first KRB commit is dated 2026-01-16. We later found Jolt's correction. Jolt 5.3.0 (released 2025-03-15; commit \path{8ee0b44}, 2024-11-08, issue \#1286) subtracts the signed gravity velocity increment from the closing speed before restitution. Since release 5.6.0 (commit \path{bc7f1fb}, 2026-01-23, pull request \#1890), Jolt also includes accumulated applied forces but compensates the combined increment only when it increases closing speed \cite{Jolt}. KRB uses the signed increment from gravity and applied force and reuses it in Component B and the joint bias. We do not know the rationale for the one-sided form and did not run or test Jolt.
+
 \section{Conclusion}
-In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them. KRB is enabled by default in the Gearbox2D 1.0.0 engine source (\url{https://gearbox2d.com}).
+In these elastic tests the local estimates substantially reduce observed energy growth at fixed iteration counts. Their strongest evidence is the repeated isolated bounce. Non-bouncing repair, finite iteration error and intermediate transfers in coupled systems remain open problems. Measuring realized work separately for each operation would help distinguish them. KRB is enabled by default in the Gearbox2D 1.0.0 engine source \cite{Gearbox2D}.
 \small
 \bibliographystyle{jcgt}
 \bibliography{krb}

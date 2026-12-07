@@ -3,44 +3,44 @@ Capacity: max_strings=200000, hash_size=200000, hash_prime=170003
 The top-level auxiliary file: krb.aux
 The style file: jcgt.bst
 Database file #1: krb.bib
-You've used 10 entries,
+You've used 13 entries,
             2873 wiz_defined-function locations,
-            691 strings with 6941 characters,
-and the built_in function-call counts, 4135 in all, are:
-= -- 380
-> -- 189
-< -- 8
-+ -- 67
-- -- 57
-* -- 326
-:= -- 635
-add.period$ -- 40
-call.type$ -- 10
-change.case$ -- 49
-chr.to.int$ -- 10
-cite$ -- 20
-duplicate$ -- 195
-empty$ -- 368
-format.name$ -- 67
-if$ -- 870
+            716 strings with 7459 characters,
+and the built_in function-call counts, 5385 in all, are:
+= -- 493
+> -- 257
+< -- 10
++ -- 91
+- -- 78
+* -- 424
+:= -- 829
+add.period$ -- 52
+call.type$ -- 13
+change.case$ -- 65
+chr.to.int$ -- 13
+cite$ -- 26
+duplicate$ -- 248
+empty$ -- 475
+format.name$ -- 91
+if$ -- 1131
 int.to.chr$ -- 1
 int.to.str$ -- 1
-missing$ -- 6
-newline$ -- 68
-num.names$ -- 40
-pop$ -- 101
+missing$ -- 7
+newline$ -- 86
+num.names$ -- 52
+pop$ -- 135
 preamble$ -- 1
-purify$ -- 39
+purify$ -- 52
 quote$ -- 0
-skip$ -- 146
+skip$ -- 189
 stack$ -- 0
-substring$ -- 110
-swap$ -- 30
+substring$ -- 141
+swap$ -- 36
 text.length$ -- 2
 text.prefix$ -- 0
 top$ -- 0
-type$ -- 105
+type$ -- 138
 warning$ -- 0
-while$ -- 39
+while$ -- 50
 width$ -- 0
-write$ -- 155
+write$ -- 198

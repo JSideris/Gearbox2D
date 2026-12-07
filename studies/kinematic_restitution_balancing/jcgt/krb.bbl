@@ -1,4 +1,4 @@
-\begin{thebibliography}{10}
+\begin{thebibliography}{13}
 \providecommand{\natexlab}[1]{#1}
 \providecommand{\url}[1]{\texttt{#1}}
 \expandafter\ifx\csname urlstyle\endcsname\relax
@@ -70,11 +70,31 @@
   18\penalty0 (2):\penalty0 109--118, 2007.
 \newblock URL: \url{https://doi.org/10.1016/j.jvcir.2007.01.005}.
 
+\bibitem[M\"{u}ller et~al.(2020)M\"{u}ller, Macklin, Chentanez, Jeschke, and
+  Kim]{Muller2020}
+{\sc M\"{u}ller, M., Macklin, M., Chentanez, N., Jeschke, S., and Kim, T.-Y.}
+\newblock Detailed rigid body simulation with extended position based dynamics.
+\newblock \emph{Computer Graphics Forum}, 39\penalty0 (8):\penalty0 101--112,
+  2020.
+\newblock URL: \url{https://doi.org/10.1111/cgf.14105}.
+
 \bibitem[{NVIDIA Corporation}(2024)]{PhysX2024}
 {\sc {NVIDIA Corporation}}.
 \newblock Rigid body dynamics.
 \newblock PhysX SDK 5.4 Documentation, 2024.
 \newblock URL:
   \url{https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/docs/RigidBodyDynamics.html}.
+
+\bibitem[Rouwe(2025)]{Jolt}
+{\sc Rouwe, J.}
+\newblock {Jolt Physics}.
+\newblock Software, v5.3.0 (commit 8ee0b44) and v5.6.0 (commit bc7f1fb), 2025.
+\newblock URL: \url{https://github.com/jrouwe/JoltPhysics}.
+
+\bibitem[Sideris(2026)]{Gearbox2D}
+{\sc Sideris, J.}
+\newblock {Gearbox2D}.
+\newblock Software, v1.0.0, 2026.
+\newblock URL: \url{https://doi.org/10.5281/zenodo.24872029}.
 
 \end{thebibliography}
