@@ -64,7 +64,7 @@ int World::createBody(int id, emscripten_val options) {
 
     // Only create an initial fixture if shape is specified (legacy/single fixture support)
     if (!options["shape"].isUndefined()) {
-        int fId = (!options["fixtureId"].isUndefined()) ? options["fixtureId"].as<int>() : nextFixtureId++;
+        int fId = (!options["fixtureId"].isUndefined()) ? options["fixtureId"].as<int>() : 0;
         createFixture(id, fId, options, true);
     }
 
@@ -76,7 +76,11 @@ int World::createFixture(int bodyId, int fixtureId, emscripten_val options, bool
     if (it == bodiesMap.end()) return -1;
     Body* body = it->second;
 
-    int fId = (fixtureId > 0) ? fixtureId : nextFixtureId++;
+    int fId = fixtureId;
+    if (fId <= 0 || getFixture(fId)) {
+        while (getFixture(nextFixtureId)) ++nextFixtureId;
+        fId = nextFixtureId++;
+    }
     int fIdx = (int)fixturesList.size();
     auto* fixture = new Fixture(*this, fId, fIdx, body, options);
     fixture->worldIndex = fIdx;
