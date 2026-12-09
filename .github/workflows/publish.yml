@@ -13,7 +13,8 @@ on:
 
 permissions:
   id-token: write
-  contents: read
+  # contents: write lets the job create the GitHub release after publishing.
+  contents: write
 
 jobs:
   publish:
@@ -99,3 +100,25 @@ jobs:
       - name: Publish to npm
         if: steps.version.outputs.publish == 'true'
         run: npm publish --ignore-scripts
+
+      # A published GitHub release is what Zenodo archives (via its GitHub
+      # webhook) to mint a version DOI, so every npm release gets a DOI.
+      # Keep this a normal published release: no --draft or --prerelease.
+      # .zenodo.json has no version field, so Zenodo labels the record with
+      # the tag (v<version>). Remember to bump version/date-released in
+      # CITATION.cff when you bump package.json.
+      - name: Create GitHub release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; skipping."
+            exit 0
+          fi
+          gh release create "$tag" \
+            --target "$GITHUB_SHA" \
+            --title "Gearbox2D $tag" \
+            --generate-notes
