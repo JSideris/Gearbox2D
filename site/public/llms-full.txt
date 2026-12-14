@@ -2,9 +2,37 @@
 
 # Gearbox2D - High-Speed 2D Physics Engine
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24869863.svg)](https://doi.org/10.5281/zenodo.24869863)
+
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
+Part of [Gearbox Physics](https://gearboxphysics.com/), alongside [Gearbox3D](https://gearboxphysics.com/3d/).
+
+Website: https://gearboxphysics.com/2d/
+
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
+
+## Changes in 1.0.5
+
+- Site and package homepage URLs now point to https://gearboxphysics.com/2d/ under the Gearbox Physics umbrella.
+
+## Changes in 1.0.4
+
+- Mixing automatic and explicit fixture IDs could report a collision between a body and itself. The native and raw WASM creation APIs now preserve live IDs. If a requested ID is already taken, the new fixture receives a free ID. The TypeScript wrapper already manages IDs separately.
+
+## Changes in 1.0.3
+
+- Isolated boxes can now clear a finite edge without receiving a speculative impulse when their swept projections rule out contact. Uncertain motion and competing constraints retain the existing response.
+- Scalar and SIMD resting KRB now measure the wake window in public timesteps. With multiple substeps, unrelated contacts could previously change overlap repair by changing SIMD batching.
+
+The public API is unchanged. Pin the engine version for deterministic replays.
+
+## Changes in 1.0.2
+
+- Contacts that become frictionless now discard cached friction impulses. This prevents a sliding body from losing sideways speed while separated from a surface.
+- The solver now uses a stable traversal order when an impact wakes connected bodies. Previously, creating an unrelated world could change the result by changing memory allocation order.
+
+The public API is unchanged. Simulations can follow different trajectories after upgrading. Keep the engine version fixed when replaying recorded inputs.
 
 ## Why Gearbox2D?
 
@@ -77,7 +105,7 @@ Check out [Your First Simulation](docs/first-simulation.md) for a full, copy-pas
 - [Navigation](docs/navigation.md) - Grid setup, obstacles, and path requests.
 - [Development Guide](docs/development.md) - How to build from source and contribute.
 
-Try [Quarry Drop](https://jsideris.github.io/Gearbox2D/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
+Try [Quarry Drop](https://gearboxphysics.com/2d/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
 
 ## Project Status & Roadmap
 
@@ -101,6 +129,10 @@ make log-energy GEARBOX_DISABLE_KRB=1
 ```
 
 `make log-energy` writes `logEnergy` (KRB on) or `logEnergy-nokrb` (flag set). It does not run the gtest suite. In standard builds, each world starts with KRB enabled. For a runtime comparison in the same build, call `world.setHasKrb(false)` on the comparison world. The no-KRB test binary skips KRB energy gtests; full test green is required on the default build only.
+
+## Citing
+
+If you use Gearbox2D, please cite it. See [CITATION.cff](CITATION.cff) for citation metadata. The software DOI is [10.5281/zenodo.24869863](https://doi.org/10.5281/zenodo.24869863); this concept DOI always resolves to the latest archived version.
 
 ## License
 
