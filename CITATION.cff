@@ -7,7 +7,7 @@ authors:
     given-names: Joshua
     orcid: "https://orcid.org/0009-0009-8411-4825"
 repository-code: "https://github.com/JSideris/Gearbox2D"
-url: "https://gearbox2d.com"
+url: "https://gearboxphysics.com/2d/"
 abstract: >-
   Gearbox2D is a web-first 2D physics engine engineered for the modern browser.
   Built in C++ and compiled to WebAssembly, it provides a high-performance
@@ -31,5 +31,5 @@ keywords:
   - kinematic restitution balancing
 doi: 10.5281/zenodo.24869863
 license: ISC
-version: "1.0.4"
-date-released: 2026-12-07
+version: "1.0.5"
+date-released: 2026-12-14

@@ -1,6 +1,6 @@
 {
   "name": "gearbox2d",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "A 2D physics engine with TypeScript interface and WebAssembly core",
   "main": "dist/js/gearbox.js",
   "types": "dist/js/gearbox.d.ts",
@@ -61,7 +61,7 @@
   "bugs": {
     "url": "https://github.com/JSideris/Gearbox2D/issues"
   },
-  "homepage": "https://gearbox2d.com",
+  "homepage": "https://gearboxphysics.com/2d/",
   "devDependencies": {
     "@types/jest": "^29.5.0",
     "@types/node": "^25.0.3",

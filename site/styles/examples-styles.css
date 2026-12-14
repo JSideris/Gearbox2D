@@ -238,6 +238,23 @@ body {
 	background: rgba(15, 23, 42, 0.5);
 }
 
+.parent-link {
+	color: var(--text-muted);
+	text-decoration: none;
+	font-size: 0.7rem;
+	font-family: var(--font-header);
+	text-transform: uppercase;
+	letter-spacing: 1px;
+	opacity: 0.85;
+	white-space: nowrap;
+	transition: var(--transition);
+}
+
+.parent-link:hover {
+	color: var(--accent-cyan);
+	opacity: 1;
+}
+
 .home-link i {
 	font-size: 1rem;
 }
@@ -263,6 +280,9 @@ body {
 		width: 36px;
 		height: 36px;
 		justify-content: center;
+	}
+	.parent-link {
+		display: none;
 	}
 }
 
