@@ -58,6 +58,7 @@ export class World {
 	/** @internal */
 	_wasmMemoryGetter: (() => number) | null = null;
 
+	/** For ordinary contacts, impulse is the fixture pair's total normal impulse (N·s) over this step. */
 	onCollisionStart?: (
 		idA: number | undefined,
 		idB: number | undefined,

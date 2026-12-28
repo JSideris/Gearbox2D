@@ -2,6 +2,20 @@
 
 This document outlines a phased approach to improving the performance of the Gearbox2D C++ physics engine, with a focus on multithreading, SIMD vectorization, and memory efficiency.
 
+## Release performance checks
+
+Report the standing research result separately from the release decision. For engineering, allow the larger of **100 ns per public world step** and the workload allowance below. Apply the floor once per world, regardless of body count, thread count or substeps.
+
+| Workload | Relative allowance |
+| --- | --- |
+| Sleeping | Larger of 1% and the absolute extent of the identical-build interval |
+| Ordinary | 3% |
+| Heavy | 5% |
+
+Warm up each build. Pair stock, candidate and an identical copy of the candidate on the same scene and run all six orders equally often. Verify matching output with separate per-step traces. Measure long enough to resolve the allowance, especially in browsers. Report paired changes in nanoseconds and percent, uncertainty bounds, p95 and control variation.
+
+For each pair, subtract the allowed overhead from the observed time difference. Investigate if the upper bound on the median excess is positive. Check sleeping worlds at several sizes and confirm that every body stays asleep during measurement. A growing per-body cost needs investigation even when a small scene passes. Keep correctness and physical invariants as independent requirements.
+
 ---
 
 ## Phase 1: Foundational & Sequential Optimizations [COMPLETED]

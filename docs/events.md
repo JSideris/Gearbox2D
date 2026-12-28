@@ -59,6 +59,8 @@ You can set global handlers on the `World` instance to listen for events from al
 *   `onCollisionStart(idA, idB, fIdA, fIdB, impulse)`: Fired when two fixtures begin colliding.
 *   `onCollisionEnd(idA, idB, fIdA, fIdB)`: Fired when two fixtures stop colliding.
 
+For ordinary contacts, the fifth start argument is the scalar normal impulse in N·s, summed over solved contact points and velocity substeps in the public step. A collision that ends before the last substep can still contribute. The value excludes friction and can be zero for sensors or contacts that need no impulse. Special chain restitution can overwrite velocities and clear impulses, so this field does not reliably measure chain impacts. No additional callbacks are emitted for persistent contacts.
+
 > **Note on IDs**: If a body or fixture was created without an ID, the corresponding `id` or `fId` parameter will be `undefined`.
 
 ```typescript

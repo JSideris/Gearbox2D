@@ -980,7 +980,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
 
     // 4. Update warm start storage on every substep
     warmStartImpulses.clear();
-    if (substepIndex == velocitySubSteps - 1) {
+    // A collision start is emitted once per public step, even for a transient pair.
+    if (substepIndex == 0) {
         resolvedImpulses.clear();
     }
     
@@ -988,7 +989,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
         std::pair<int, int> pair = {c.fA->id, c.fB->id};
         if (pair.first > pair.second) std::swap(pair.first, pair.second);
         
-        if (substepIndex == velocitySubSteps - 1) {
+        // The accumulated row already includes warm starting. Skip inactive cache rows.
+        if (c.inIsland) {
             resolvedImpulses[pair] += c.normalImpulse;
         }
         

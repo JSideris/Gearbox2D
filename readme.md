@@ -6,6 +6,11 @@ Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
 
+## Changes in 1.1.0
+
+- For ordinary contacts, `onCollisionStart` now reports the total normal impulse for the fixture pair across all velocity substeps in the current step. Previously, an impact that finished early could report zero. Native applications using multiple substeps may see larger values for damage or sound effects.
+- The callback signature and the TypeScript default of one substep are unchanged. This fix changes reporting only. See [collision events](docs/events.md) for the limits of the impulse measurement.
+
 ## Changes in 1.0.4
 
 - Mixing automatic and explicit fixture IDs could report a collision between a body and itself. The native and raw WASM creation APIs now preserve live IDs. If a requested ID is already taken, the new fixture receives a free ID. The TypeScript wrapper already manages IDs separately.

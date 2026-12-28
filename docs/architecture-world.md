@@ -224,11 +224,11 @@ fixtureHits.forEach(fixtureId => {
 The `World` provides hooks for responding to collision events.
 
 ```typescript
-world.onCollisionStart = (idA, idB, impulse) => {
+world.onCollisionStart = (idA, idB, fIdA, fIdB, impulse) => {
     console.log(`Collision started between ${idA} and ${idB}`);
 };
 
-world.onCollisionEnd = (idA, idB, impulse) => {
+world.onCollisionEnd = (idA, idB, fIdA, fIdB) => {
     console.log(`Collision ended between ${idA} and ${idB}`);
 };
 ```
