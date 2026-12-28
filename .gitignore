@@ -86,3 +86,6 @@ runQueryBench
 # Generated LaTeX cross-references and build log
 /studies/kinematic_restitution_balancing/jcgt/krb.aux
 /studies/kinematic_restitution_balancing/jcgt/krb.log
+
+# Benchmark runner output (bench.sh)
+bench-results/
