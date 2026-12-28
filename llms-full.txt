@@ -12,6 +12,11 @@ Website: https://gearboxphysics.com/2d/
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
 
+## Changes in 1.1.0
+
+- For ordinary contacts, `onCollisionStart` now reports the total normal impulse for the fixture pair across all velocity substeps in the current step. Previously, an impact that finished early could report zero. Native applications using multiple substeps may see larger values for damage or sound effects.
+- The callback signature and the TypeScript default of one substep are unchanged. This fix changes reporting only. See [collision events](docs/events.md) for the limits of the impulse measurement.
+
 ## Changes in 1.0.5
 
 - Site and package homepage URLs now point to https://gearboxphysics.com/2d/ under the Gearbox Physics umbrella.
@@ -963,11 +968,11 @@ fixtureHits.forEach(fixtureId => {
 The `World` provides hooks for responding to collision events.
 
 ```typescript
-world.onCollisionStart = (idA, idB, impulse) => {
+world.onCollisionStart = (idA, idB, fIdA, fIdB, impulse) => {
     console.log(`Collision started between ${idA} and ${idB}`);
 };
 
-world.onCollisionEnd = (idA, idB, impulse) => {
+world.onCollisionEnd = (idA, idB, fIdA, fIdB) => {
     console.log(`Collision ended between ${idA} and ${idB}`);
 };
 ```
@@ -2260,6 +2265,8 @@ You can set global handlers on the `World` instance to listen for events from al
 
 *   `onCollisionStart(idA, idB, fIdA, fIdB, impulse)`: Fired when two fixtures begin colliding.
 *   `onCollisionEnd(idA, idB, fIdA, fIdB)`: Fired when two fixtures stop colliding.
+
+For ordinary contacts, the fifth start argument is the scalar normal impulse in N·s, summed over solved contact points and velocity substeps in the public step. A collision that ends before the last substep can still contribute. The value excludes friction and can be zero for sensors or contacts that need no impulse. Special chain restitution can overwrite velocities and clear impulses, so this field does not reliably measure chain impacts. No additional callbacks are emitted for persistent contacts.
 
 > **Note on IDs**: If a body or fixture was created without an ID, the corresponding `id` or `fId` parameter will be `undefined`.
 
