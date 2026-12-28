@@ -60,3 +60,24 @@ Failing motorcycle **throttle** penetration tests are not a reason to cap every 
 4. Performance: no extra passes over the world unless measured and justified; do not regress the single-pass SI profile KRB is built for.
 
 Later work (aerodynamics replacing linear drag, less Baumgarte) must follow the same bar: general, cheap, tested — not a showcase patch.
+
+## Research policy v2.0
+
+Apply these rules to new and resumed research, including delegated work. They supersede conflicting older local guidance. Keep private records in verified ignored study paths. Never force-add them or edit the frozen KRB paper as part of a campaign.
+
+For directed work, run the specified experiments through their completion criteria without default time boxes or batch renewals. Respect explicit limits, pauses, scientific stopping rules and genuine blockers. Bound open-ended exploration by questions, runs or decision cycles, using time boxes only when useful. Monitor progress during long runs and investigate stalled jobs promptly.
+
+### Before measuring outcomes
+
+1. Freeze the standing pass rule from the applicable `METHODS.md` as primary. If the file is missing, recover and record the existing rule there. If no rule exists, establish one prospectively and identify it as new. In a dated `PREREG.md`, freeze cases, hypotheses, controls, output matching, tolerances, resource limits and stopping criteria. Only an explicitly justified stricter rule may replace the primary rule. Always report the standing result alongside it. Label retrospective analyses and protect independent cases from tuning.
+2. Evaluate pass rules against an output-matched blind or control envelope on the same cases. Specify the useful output to match and its tolerance. A no-motion floor is never the pass baseline. Report unmatched cases and withhold a pass where the comparison is missing.
+3. Assert at module import that primary arm names are disjoint from all control and envelope arm names. Include a unit test that introduces a collision and verifies that import fails.
+4. Before each compute-capped stage, run one pilot per unit type and log its measured cost in the cap's units. Account for pilot work and reserve in-flight costs. Admit work only when `used + measured_unit_cost <= cap` using the next unit’s type and total stage usage. Never substitute a fixed estimate. Report unfinished work when the cap binds.
+5. On a shared machine, run one active research row at a time with at most four concurrent worker processes across all jobs. Set BLAS and OpenMP threads to one before launch. Check `ps` after every stage and reconcile leftover workers before continuing.
+
+### Evaluation and reporting
+
+- Guard physical invariants and meaningful motion. Inspect full trajectories, first divergences and reference convergence. Time clean builds with warmed, paired, alternating runs and identical-binary noise controls. Keep non-dominated trade-offs after hard gates. Assess draft readiness separately from engine readiness.
+- Before claiming independent replication across runs or seeds, compare the actual output bytes or their hashes, excluding run labels, timestamps and other metadata. Investigate identical outputs for inert seeds or deterministic replay. Record duplicates and do not count them as independent evidence.
+- Include an evidence package in **every checkpoint and final report**. For each deciding claim give raw log paths, the output-matched blind or control comparison on the same cases, and per-step trajectory and pose capture status. Identify missing evidence explicitly. Without per-step trajectories, mark settling versus instability as **unverifiable**.
+- Write checkpoints atomically and preserve prior evidence. Record revisions, hashes, commands, inputs, environment, job state, ownership, limitations and exact resume steps. Verify links and reconstruction inputs, retain failures and independently reproduce decisive checks before closing a question.
