@@ -4,12 +4,20 @@
 
 Gearbox2D is a blazing-fast, **web-first** 2D physics engine engineered from the ground up for the modern browser. Built in C++ and compiled to WebAssembly (WASM), it provides a high-performance core with a developer-friendly TypeScript wrapper.
 
+Part of [Gearbox Physics](https://gearboxphysics.com/), alongside [Gearbox3D](https://gearboxphysics.com/3d/).
+
+Website: https://gearboxphysics.com/2d/
+
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
 
 ## Changes in 1.1.0
 
 - For ordinary contacts, `onCollisionStart` now reports the total normal impulse for the fixture pair across all velocity substeps in the current step. Previously, an impact that finished early could report zero. Native applications using multiple substeps may see larger values for damage or sound effects.
 - The callback signature and the TypeScript default of one substep are unchanged. This fix changes reporting only. See [collision events](docs/events.md) for the limits of the impulse measurement.
+
+## Changes in 1.0.5
+
+- Site and package homepage URLs now point to https://gearboxphysics.com/2d/ under the Gearbox Physics umbrella.
 
 ## Changes in 1.0.4
 
@@ -100,7 +108,7 @@ Check out [Your First Simulation](docs/first-simulation.md) for a full, copy-pas
 - [Navigation](docs/navigation.md) - Grid setup, obstacles, and path requests.
 - [Development Guide](docs/development.md) - How to build from source and contribute.
 
-Try [Quarry Drop](https://jsideris.github.io/Gearbox2D/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
+Try [Quarry Drop](https://gearboxphysics.com/2d/showcase.html#quarry-drop) to excavate a hillside and inspect the collision fixtures as it changes. The [editable terrain guide](docs/editable-terrain.md) explains how the standalone example uses the public API.
 
 ## Project Status & Roadmap
 
