@@ -540,6 +540,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
         c.point = col.contactPoint;
         c.normal = col.normal;
         c.depth = col.penetrationDepth;
+        c.gapLimit = col.gapLimit;
         
         float resA = fA->getRestitution();
         float resB = fB->getRestitution();
@@ -558,7 +559,8 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
         std::pair<int, int> fPair = {fA->id, fB->id};
         if (fPair.first > fPair.second) std::swap(fPair.first, fPair.second);
 
-        auto it = warmStartImpulses.find(fPair);
+        // A separated corner is only a velocity limit, not persistent support.
+        auto it = c.gapLimit ? warmStartImpulses.end() : warmStartImpulses.find(fPair);
         if (it != warmStartImpulses.end()) {
             int bestMatchIdx = -1;
             for (int i = 0; i < it->second.count; ++i) {
@@ -589,7 +591,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
         // A persistent face can carry a compressive load down either edge.
         if (it != warmStartImpulses.end() && it->second.count == 2 && !contactConstraints.empty()) {
             auto& previous = contactConstraints.back();
-            if (previous.fA == fA && previous.fB == fB &&
+            if (!previous.gapLimit && previous.fA == fA && previous.fB == fB &&
                 (it->second.impulses[0].normalImpulse > 0.f || it->second.impulses[1].normalImpulse > 0.f)) {
                 previous.loadedFace = c.loadedFace = true;
             }
@@ -994,6 +996,7 @@ void World::_buildAndProcessIslands(float dt, int substepIndex, bool centeredRou
             resolvedImpulses[pair] += c.normalImpulse;
         }
         
+        if (c.gapLimit) continue;
         auto& data = warmStartImpulses[pair];
         if (data.count < 2) {
             data.impulses[data.count++] = {c.id, c.cachedFrictionImpulse, c.normalImpulse, c.frictionImpulse};

@@ -184,8 +184,17 @@ bool CollisionSolver::_solveBoxBox() {
 
         // Check for speculative contact
         float vn = relativeVel.dot(normal);
-        if (penetration <= 0.f && (vn >= penetration / _dt || (d > _speculativeMargin && -vn * _dt < fastTravel))) {
-            continue;
+        bool gapLimit = false;
+        if (penetration <= 0.f) {
+            if (vn >= penetration / _dt) continue;
+            const float travel = -vn * _dt;
+            if (d > _speculativeMargin && travel < fastTravel) {
+                // A face can pivot about its supported end and bury the other
+                // corner even below the speed threshold for isolated impacts.
+                if (travel - d <= PENETRATION_SLOP ||
+                    refNormal.dot(clippedVertices[1 - i]) >= refOffset) continue;
+                gapLimit = true;
+            }
         }
 
         foundCollision = true;
@@ -193,7 +202,7 @@ bool CollisionSolver::_solveBoxBox() {
         const bool highEndpoint = (i == 0) == firstIsHigh;
         const ContactID id((highEndpoint << 4) | (faceB << 2) | faceA);
 
-        collisions.push_back(CollisionInfo{true, contactPoint, normal, penetration, _indexA, _indexB, relativeVel, 0.0f, id});
+        collisions.push_back(CollisionInfo{true, contactPoint, normal, penetration, _indexA, _indexB, relativeVel, 0.0f, id, gapLimit});
     }
 
     return foundCollision;

@@ -85,6 +85,7 @@ struct ContactConstraint {
     ContactID id;
     bool inIsland;
     bool loadedFace = false;
+    bool gapLimit = false;
     ContactConstraint* nextSupport = nullptr;
     unsigned incomingLinks = 0;
     

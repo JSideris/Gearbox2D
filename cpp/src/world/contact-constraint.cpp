@@ -234,6 +234,10 @@ void ContactConstraint::preSolve(float dt, bool enableRestitution, bool enablePe
         bias = 0.0f;
     }
     
+    // Let the corner cross the open gap. Only resist closure beyond it,
+    // without bouncing off a surface it has not reached.
+    if (gapLimit) bias = -depth / dt;
+
     tangent = Vec2(-normal.y, normal.x);
     float rtA = rA.x * tangent.y - rA.y * tangent.x;
     float rtB = rB.x * tangent.y - rB.y * tangent.x;
@@ -522,7 +526,7 @@ void ContactConstraint::preSolveSIMD(ContactConstraint** batch, float dt, bool e
         batch[i]->rA = Vec2(resRAx[i], resRAy[i]);
         batch[i]->rB = Vec2(resRBx[i], resRBy[i]);
         batch[i]->normalMass = resNormalMass[i];
-        batch[i]->bias = resBias[i];
+        batch[i]->bias = batch[i]->gapLimit ? -batch[i]->depth / dt : resBias[i];
         batch[i]->krbPositionScale = resKrbScale[i];
         batch[i]->tangent = Vec2(resTangentX[i], resTangentY[i]);
         batch[i]->tangentMass = resTangentMass[i];

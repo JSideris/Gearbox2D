@@ -1,11 +1,18 @@
 #include <gtest/gtest.h>
 #include "world.h"
 #include "body.h"
+#include "constants.h"
 #include <cmath>
 
 namespace {
+struct Surface {
+    float restitution = 0;
+    float staticFriction = 0;
+    float kineticFriction = 0;
+};
+
 Body* box(World& world, int id, bool fixed, float x, float y, float size, float height = 0,
-          float damping = 0, float localAngle = 0) {
+          float damping = 0, float localAngle = 0, Surface surface = {}) {
     emscripten_val body;
     body.properties["type"] = int(fixed ? ObjectType::FIXED_OBJECT : ObjectType::DYNAMIC_OBJECT);
     body.properties["mass"] = fixed ? 0.f : 1.f;
@@ -21,8 +28,9 @@ Body* box(World& world, int id, bool fixed, float x, float y, float size, float 
     fixture.properties["localR"] = localAngle;
     fixture.properties["width"] = size;
     fixture.properties["height"] = height > 0 ? height : size;
-    fixture.properties["restitution"] = 0.f;
-    fixture.properties["sFriction"] = fixture.properties["kFriction"] = 0.f;
+    fixture.properties["restitution"] = surface.restitution;
+    fixture.properties["sFriction"] = surface.staticFriction;
+    fixture.properties["kFriction"] = surface.kineticFriction;
     world.createFixture(id, id - 1, fixture);
     return world.getBody(id);
 }
@@ -34,6 +42,60 @@ void configure(World& world, float gravity, int steps) {
     world.setHasKrb(true);
     world.setHasRestitution(true);
     world.setHasPenetrationResolution(true);
+}
+
+TEST(BoxFace, ClosingCornerCannotRotateThroughSupport) {
+    // One corner is already supported. The opposite one is ~6 mm clear,
+    // but its closing speed would carry it 75 mm in this step.
+    for (int copies : {1, 4}) {
+        World world;
+        configure(world, 0, 1);
+        box(world, 1, true, 0, 5, 20, 1);
+        for (int i = 0; i < copies; ++i) {
+            Body* b = box(world, i + 2, false, 2.f * i, 4, 1);
+            const float sign = i % 2 ? -1.f : 1.f;
+            b->setRotation(sign * .012f);
+            b->setVelocityInternal(Vec2(0, 3));
+            b->setAngularVelocity(-sign * 3);
+        }
+        world.step();
+        for (int i = 0; i < copies; ++i) {
+            Body* b = world.getBody(i + 2);
+            const float r = b->getRotation();
+            const float lowest = b->getY() + .5f * (std::abs(std::sin(r)) + std::cos(r));
+            EXPECT_LE(lowest - 4.5f, PENETRATION_SLOP);
+            EXPECT_GT(b->getVelocityY(), 0.f); // allow motion into the gap
+            EXPECT_LT(std::abs(b->getAngularVelocity()), 1.f);
+        }
+    }
+}
+
+TEST(BoxFace, SupportedEndCanRedirectTheOtherCornerBeforeImpact) {
+    // The high corner starts 18 mm clear. Its free velocity predicts a
+    // crossing, but the impulse at the low corner redirects the whole box.
+    for (float restitution : {0.f, .8f}) {
+        World world;
+        configure(world, 9.81f, 1);
+        world.setHasFriction(true);
+        const Surface surface{restitution, .55f, .36f};
+        box(world, 1, true, 0, 5, 20, 1, 0, 0, surface);
+        const float angle = .02f;
+        const float y = 4.502f - .5f * (std::sin(angle) + std::cos(angle));
+        Body* b = box(world, 2, false, 0, y, 1, 1, 0, 0, surface);
+        b->setRotation(angle);
+        b->setVelocityInternal(Vec2(0, restitution ? 3.f : 1.25f));
+        b->setAngularVelocity(restitution ? 2.f : .2f);
+        world.step();
+        const float r = b->getRotation();
+        EXPECT_LT(b->getY() + .5f * (std::cos(r) - std::sin(r)), 4.5f);
+        if (restitution) {
+            EXPECT_LT(b->getVelocityY(), 0.f);
+            EXPECT_LT(b->getAngularVelocity(), -3.f);
+        } else {
+            EXPECT_GT(b->getVelocityY(), .1f);
+            EXPECT_LT(b->getAngularVelocity(), -.2f);
+        }
+    }
 }
 
 TEST(FiniteEdge, ResponseRequiresSimultaneousOverlap) {

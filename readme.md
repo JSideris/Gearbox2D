@@ -10,6 +10,11 @@ Website: https://gearboxphysics.com/2d/
 
 Software: [ISC License](LICENSE). Name and logo: [trademark policy](TRADEMARKS.md).
 
+## Changes in 1.1.1
+
+- Fixed deep penetration when a box pivots on one end of a contacting face. The solver now limits how far the opposite corner can move into the other box while allowing the gap to close without an early bounce.
+- The public API is unchanged. Box contact trajectories can change, so keep the engine version fixed for deterministic replays.
+
 ## Changes in 1.1.0
 
 - For ordinary contacts, `onCollisionStart` now reports the total normal impulse for the fixture pair across all velocity substeps in the current step. Previously, an impact that finished early could report zero. Native applications using multiple substeps may see larger values for damage or sound effects.

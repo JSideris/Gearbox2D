@@ -30,6 +30,7 @@ struct CollisionInfo {
     Vec2 relativeVelocity;
     float normalImpulseMagnitude;
     ContactID id;
+    bool gapLimit = false; // Secondary endpoint of an already contacting face.
 };
 
 class CollisionSolver {
